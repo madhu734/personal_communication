@@ -31,6 +31,7 @@ import com.example.network.RealtimeRecordEvent
 import com.example.storage.SessionAndMuteStore
 import com.example.storage.PendingMessageStore
 import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -43,9 +44,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.time.Instant
@@ -78,6 +82,10 @@ data class AppUiState(
     val selectedConversationId: String? = null,
     val chats: List<ChatSummary> = emptyList(),
     val requests: List<MessageRequestItem> = emptyList(),
+    val inboxSyncUnavailable: Boolean = false,
+    val unavailableConversations: Set<String> = emptySet(),
+    val memberQuery: String = "",
+    val memberSearchFailed: Boolean = false,
     val searchResults: List<PeerSummary> = emptyList(),
     val isSearchingMembers: Boolean = false,
     val recentCalls: List<CallRecord> = emptyList(),
@@ -129,6 +137,10 @@ class AppViewModel internal constructor(
 
     @Volatile
     private var appInForeground = false
+    private var memberSearchJob: Job? = null
+    private var inboxSyncJob: Job? = null
+    private var inboxRefreshRequested = false
+    private val chatFetchSlots = Semaphore(4)
     private var presenceTickerJob: Job? = null
     private var presenceExpiryWatcherJob: Job? = null
     private var typingStopDebounceJob: Job? = null
@@ -183,6 +195,9 @@ class AppViewModel internal constructor(
             realtimeClient.onReconnected.collect {
                 if (_uiState.value.currentUser != null) {
                     refreshAllAuthenticatedData()
+                    _uiState.value.selectedConversationId?.takeIf {
+                        it in _uiState.value.unavailableConversations
+                    }?.let(::refreshConversationData)
                     retryPendingMessages()
                 }
             }
@@ -761,6 +776,9 @@ class AppViewModel internal constructor(
      * connection, cancels notifications, and returns to the Sign-In state.
      */
     fun performLocalSignOutCleanup(reasonBanner: String?) {
+        memberSearchJob?.cancel()
+        inboxSyncJob?.cancel()
+        inboxRefreshRequested = false
         presenceTickerJob?.cancel()
         typingStopDebounceJob?.cancel()
         pinLockoutTickerJob?.cancel()
@@ -862,8 +880,13 @@ class AppViewModel internal constructor(
     // ---------------- Non-Blocking Parallel Data Sync & Watermarks ----------------
 
     fun refreshAllAuthenticatedData() {
-        viewModelScope.launch {
-            reconcileAuthenticatedDataInternal()
+        inboxRefreshRequested = true
+        if (inboxSyncJob?.isActive == true) return
+        inboxSyncJob = viewModelScope.launch {
+            while (inboxRefreshRequested) {
+                inboxRefreshRequested = false
+                reconcileAuthenticatedDataInternal()
+            }
         }
     }
 
@@ -883,7 +906,7 @@ class AppViewModel internal constructor(
                     try {
                         apiClient.fetchConversationMembers()
                     } catch (_: Exception) {
-                        emptyList()
+                        null
                     }
                 }
                 val hidesDeferred = async(Dispatchers.IO) {
@@ -893,22 +916,13 @@ class AppViewModel internal constructor(
                         null
                     }
                 }
-                listOf(
-                    sessionValidDeferred.await(),
-                    inboxDeferred.await(),
-                    membersDeferred.await(),
-                    hidesDeferred.await()
-                ).let {
-                    @Suppress("UNCHECKED_CAST")
-                    Quadruple(
-                        it[0] as Boolean,
-                        it[1] as com.example.network.InboxPayload,
-                        it[2] as List<ConversationMemberRecord>,
-                        it[3] as List<com.example.model.MessageHideRecord>?
-                    )
-                }
+                Quadruple(
+                    sessionValidDeferred.await(), inboxDeferred.await(),
+                    membersDeferred.await(), hidesDeferred.await()
+                )
             }
 
+            if (_uiState.value.currentUser?.id != ownUser.id) return
             if (!sessionValid) {
                 performLocalSignOutCleanup("Your session ended on this device. Please sign in again.")
                 return
@@ -924,11 +938,12 @@ class AppViewModel internal constructor(
                 }
             }
 
-            val membersMap = allMembers.groupBy { it.conversation }
+            val membersMap = allMembers?.groupBy { it.conversation } ?: _uiState.value.membersByConversation
 
             // Show inbox list immediately so UI never feels frozen
             _uiState.update {
                 it.copy(
+                    inboxSyncUnavailable = false,
                     chats = inbox.chats,
                     requests = inbox.requests,
                     membersByConversation = membersMap
@@ -946,7 +961,7 @@ class AppViewModel internal constructor(
                     try {
                         apiClient.fetchRecentCalls()
                     } catch (_: Exception) {
-                        emptyList()
+                        null
                     }
                 }
                 val reactionsDeferredMap = activeReactionsTargetIds.associateWith { convId ->
@@ -964,7 +979,9 @@ class AppViewModel internal constructor(
                             val currentServerCount = _uiState.value.messagesByConversation[chat.id]
                                 ?.count { !it.id.startsWith("local_") } ?: 0
                             val targetPerPage = maxOf(30, currentServerCount + 10).coerceAtMost(200)
-                            val rawMsgs = apiClient.fetchMessages(conversationId = chat.id, perPage = targetPerPage)
+                            val rawMsgs = chatFetchSlots.withPermit {
+                                apiClient.fetchMessages(conversationId = chat.id, perPage = targetPerPage)
+                            }
                             val filteredMsgs = applyMonotonicDeleteRules(rawMsgs)
                             acknowledgeSyncedPeerMessages(
                                 conversationId = chat.id,
@@ -986,6 +1003,7 @@ class AppViewModel internal constructor(
                 )
             }
 
+            if (_uiState.value.currentUser?.id != ownUser.id) return
             val updatedMessagesMap = _uiState.value.messagesByConversation.toMutableMap()
             val updatedReactionsMap = _uiState.value.reactionsByConversation.toMutableMap()
 
@@ -1041,7 +1059,7 @@ class AppViewModel internal constructor(
                     it in hiddenSnapshot || it in deletedSnapshot
                 } == true
                 state.copy(
-                    recentCalls = calls,
+                    recentCalls = calls ?: state.recentCalls,
                     messagesByConversation = updatedMessagesMap,
                     reactionsByConversation = updatedReactionsMap,
                     replyTargetMessage = if (clearReply) null else state.replyTargetMessage,
@@ -1050,9 +1068,17 @@ class AppViewModel internal constructor(
             }
             recomputeChatsSummary()
         } catch (e: Exception) {
-            handleApiFailure(e, "Could not sync inbox.")
+            if (e is CancellationException) throw e
+            if (_uiState.value.currentUser?.id != ownUser.id) return
+            if (isTemporarySyncFailure(e)) {
+                _uiState.update { it.copy(inboxSyncUnavailable = true) }
+            } else handleApiFailure(e, "Could not sync inbox.")
         }
     }
+
+    private fun isTemporarySyncFailure(error: Exception): Boolean =
+        error is IOException || (error is ApiException &&
+            (error.statusCode in 500..599 || error.statusCode == 429 || error.statusCode == 408))
 
     fun refreshConversationData(conversationId: String) {
         if (conversationId.isBlank()) return
@@ -1088,6 +1114,7 @@ class AppViewModel internal constructor(
                 Quadruple(mDef.await(), memDef.await(), rDef.await(), hDef.await())
             }
 
+            if (_uiState.value.currentUser?.id != ownUser.id) return
             if (serverHides != null) {
                 synchronized(deleteStateLock) {
                     serverHides.forEach { hide ->
@@ -1145,6 +1172,7 @@ class AppViewModel internal constructor(
                 } == true
                 state.copy(
                     messagesByConversation = state.messagesByConversation + (conversationId to merged),
+                    unavailableConversations = state.unavailableConversations - conversationId,
                     membersByConversation = state.membersByConversation + (conversationId to members),
                     reactionsByConversation = state.reactionsByConversation + (conversationId to filteredReactions),
                     replyTargetMessage = if (clearReply) null else state.replyTargetMessage,
@@ -1163,7 +1191,11 @@ class AppViewModel internal constructor(
             }
             recomputeChatsSummary()
         } catch (e: Exception) {
-            handleApiFailure(e, "Failed to refresh conversation.")
+            if (e is CancellationException) throw e
+            if (_uiState.value.currentUser?.id != ownUser.id) return
+            if (isTemporarySyncFailure(e)) {
+                _uiState.update { it.copy(unavailableConversations = it.unavailableConversations + conversationId) }
+            } else handleApiFailure(e, "Failed to refresh conversation.")
         }
     }
 
@@ -1184,7 +1216,9 @@ class AppViewModel internal constructor(
                 if (older.isEmpty()) return@launch
                 val peerMember = _uiState.value.membersByConversation[conversationId]
                     ?.firstOrNull { it.user != ownUser.id }
-                val combined = (older + current).distinctBy {
+                if (_uiState.value.currentUser?.id != ownUser.id) return@launch
+                val latest = _uiState.value.messagesByConversation[conversationId].orEmpty()
+                val combined = (latest + older).distinctBy {
                     it.id.ifBlank { it.clientMessageId }
                 }
                 val merged = mergeMessagesWithLocalQueue(
@@ -2329,18 +2363,29 @@ class AppViewModel internal constructor(
     // ---------------- Member Search & Message Requests ----------------
 
     fun searchMembers(query: String) {
-        if (query.trim().length < 2) {
-            _uiState.update { it.copy(searchResults = emptyList(), isSearchingMembers = false) }
-            return
+        memberSearchJob?.cancel()
+        val input = if (query.codePointCount(0, query.length) > 255)
+            query.substring(0, query.offsetByCodePoints(0, 255)) else query
+        val term = input.trim()
+        val valid = term.codePointCount(0, term.length) in 2..255
+        _uiState.update {
+            it.copy(memberQuery = input, searchResults = emptyList(), isSearchingMembers = valid,
+                memberSearchFailed = false)
         }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSearchingMembers = true) }
+        if (!valid) return
+        memberSearchJob = viewModelScope.launch {
+            delay(300)
             try {
-                val results = apiClient.searchMembers(query)
+                val results = apiClient.searchMembers(term)
                 _uiState.update { it.copy(searchResults = results, isSearchingMembers = false) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(isSearchingMembers = false) }
-                handleApiFailure(e, "Member search failed.")
+                if (_uiState.value.memberQuery != input) return@launch
+                _uiState.update { it.copy(isSearchingMembers = false, memberSearchFailed = true) }
+                if (e is ApiException && e.statusCode in setOf(401, 403) && apiClient.isSessionTrulyRevoked()) {
+                    performLocalSignOutCleanup("Your session ended on this device. Please sign in again.")
+                }
             }
         }
     }

@@ -137,7 +137,8 @@ fun FullScreenCallOverlay(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            coordinator.ensureMicrophonePublishedIfPermitted()
+            if (callState.isMicEnabled) coordinator.ensureMicrophonePublishedIfPermitted()
+            else coordinator.toggleMic()
         }
     }
 
@@ -152,8 +153,6 @@ fun FullScreenCallOverlay(
             ) == PackageManager.PERMISSION_GRANTED
             if (hasMic) {
                 coordinator.ensureMicrophonePublishedIfPermitted()
-            } else {
-                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
     }
@@ -167,10 +166,12 @@ fun FullScreenCallOverlay(
     var pendingAnswerWithVideo by remember { mutableStateOf<Boolean?>(null) }
     val answerPermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ ->
+    ) { permissions ->
         val withVideo = pendingAnswerWithVideo
         pendingAnswerWithVideo = null
-        if (withVideo != null) {
+        if (withVideo != null && permissions[Manifest.permission.RECORD_AUDIO] == true &&
+            (!withVideo || permissions[Manifest.permission.CAMERA] == true)
+        ) {
             coordinator.answerIncomingCall(withVideo = withVideo)
         }
     }
@@ -418,10 +419,7 @@ fun FullScreenCallOverlay(
                             context,
                             Manifest.permission.RECORD_AUDIO
                         ) == PackageManager.PERMISSION_GRANTED
-                        if (!hasMicPerm && !callState.isMicEnabled) {
-                            coordinator.toggleMic()
-                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        } else if (!hasMicPerm) {
+                        if (!hasMicPerm) {
                             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         } else {
                             coordinator.toggleMic()

@@ -24,6 +24,7 @@ import okhttp3.sse.EventSources
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 
 data class RealtimeRecordEvent(
     val topic: String,
@@ -59,6 +60,7 @@ class PocketBaseRealtimeClient(
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
     private var reconnectJob: Job? = null
+    private var retryDelayMs = 1_000L
     @Volatile
     private var shouldStayConnected: Boolean = false
 
@@ -89,7 +91,7 @@ class PocketBaseRealtimeClient(
         }
         shouldStayConnected = true
         if (!enableNetworkSse) return
-        if (activeEventSource != null) return
+        if (activeEventSource != null || reconnectJob?.isActive == true) return
         openEventSource()
     }
 
@@ -99,6 +101,7 @@ class PocketBaseRealtimeClient(
         connectionGeneration++
         reconnectJob?.cancel()
         reconnectJob = null
+        retryDelayMs = 1_000L
         activeEventSource?.cancel()
         activeEventSource = null
         _isConnected.value = false
@@ -136,16 +139,8 @@ class PocketBaseRealtimeClient(
                         if (clientId.isNotBlank()) {
                             scope.launch {
                                 val subscribed = subscribeTopics(clientId)
-                                if (generation != connectionGeneration || !shouldStayConnected) return@launch
-                                if (subscribed) {
-                                    _isConnected.value = true
-                                    _onReconnected.emit(Unit)
-                                } else {
-                                    eventSource.cancel()
-                                    _isConnected.value = false
-                                    activeEventSource = null
-                                    scheduleReconnect()
-                                }
+                                if (subscribed) markSubscribed(generation)
+                                else retryConnection(generation)
                             }
                         }
                         return
@@ -172,17 +167,11 @@ class PocketBaseRealtimeClient(
             }
 
             override fun onClosed(eventSource: EventSource) {
-                if (generation != connectionGeneration || !shouldStayConnected) return
-                _isConnected.value = false
-                activeEventSource = null
-                scheduleReconnect()
+                retryConnection(generation)
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
-                if (generation != connectionGeneration || !shouldStayConnected) return
-                _isConnected.value = false
-                activeEventSource = null
-                scheduleReconnect()
+                retryConnection(generation)
             }
         })
     }
@@ -209,13 +198,29 @@ class PocketBaseRealtimeClient(
         }
     }
 
-    private fun scheduleReconnect() {
-        if (!shouldStayConnected) return
-        reconnectJob?.cancel()
+    @Synchronized
+    private fun markSubscribed(generation: Long) {
+        if (generation != connectionGeneration || !shouldStayConnected) return
+        retryDelayMs = 1_000L
+        _isConnected.value = true
+        _onReconnected.tryEmit(Unit)
+    }
+
+    @Synchronized
+    private fun retryConnection(generation: Long) {
+        if (generation != connectionGeneration || !shouldStayConnected) return
+        val retryGeneration = ++connectionGeneration
+        activeEventSource?.cancel()
+        activeEventSource = null
+        _isConnected.value = false
+        val waitMs = Random.nextLong(retryDelayMs / 2, retryDelayMs + 1)
+        retryDelayMs = (retryDelayMs * 2).coerceAtMost(30_000L)
         reconnectJob = scope.launch {
-            delay(3_500L)
-            if (shouldStayConnected && activeEventSource == null) {
-                openEventSource()
+            delay(waitMs)
+            synchronized(this@PocketBaseRealtimeClient) {
+                if (retryGeneration == connectionGeneration && shouldStayConnected) {
+                    openEventSource()
+                }
             }
         }
     }

@@ -558,13 +558,12 @@ fun AccountAndDiagnosticsScreen(
         }
     }
 
+    var notificationSettingsNeeded by rememberSaveable { mutableStateOf(false) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         areNotificationsEnabled = granted && checkNotificationsEnabled(context)
-        if (!areNotificationsEnabled) {
-            openAppNotificationSettings(context)
-        }
+        notificationSettingsNeeded = !areNotificationsEnabled
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -737,7 +736,7 @@ fun AccountAndDiagnosticsScreen(
                     }
                     Button(
                         onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            if (!notificationSettingsNeeded && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                 ContextCompat.checkSelfPermission(
                                     context,
                                     Manifest.permission.POST_NOTIFICATIONS
@@ -751,7 +750,7 @@ fun AccountAndDiagnosticsScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.testTag("allow_notifications_button")
                     ) {
-                        Text("Allow")
+                        Text(if (notificationSettingsNeeded) "Settings" else "Allow")
                     }
                 }
             }

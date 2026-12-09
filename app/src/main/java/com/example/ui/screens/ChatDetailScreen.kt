@@ -148,11 +148,19 @@ fun ChatDetailScreen(
         }
     }
 
-    LaunchedEffect(messages.size, chat.peerTyping) {
-        val totalItems = messages.size + (if (chat.peerTyping) 1 else 0)
-        if (totalItems > 0) {
-            listState.animateScrollToItem(totalItems - 1)
-        }
+    var previousLastKey by remember(conversationId) { mutableStateOf<String?>(null) }
+    val lastMessage = messages.lastOrNull()
+    val lastKey = lastMessage?.let { it.id.ifBlank { it.clientMessageId } }
+    LaunchedEffect(conversationId, lastKey, chat.peerTyping) {
+        if (lastMessage == null) return@LaunchedEffect
+        val firstLoad = previousLastKey == null
+        val wasAtEnd = listState.layoutInfo.visibleItemsInfo.any { it.key == previousLastKey }
+        val ownNewMessage = lastMessage.sender == ownUserId && lastKey != previousLastKey
+        previousLastKey = lastKey
+        val lastIndex = messages.lastIndex + (if (messages.size >= 30) 1 else 0) +
+            (if (chat.peerTyping) 1 else 0)
+        if (firstLoad) listState.scrollToItem(lastIndex)
+        else if (wasAtEnd || ownNewMessage) listState.animateScrollToItem(lastIndex)
     }
 
     val mediaPickerLauncher = rememberLauncherForActivityResult(
@@ -170,17 +178,19 @@ fun ChatDetailScreen(
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { _ ->
-        viewModel.startVoiceNoteRecording()
+    ) { granted ->
+        if (granted) viewModel.startVoiceNoteRecording()
     }
 
     var pendingCallKind by remember { mutableStateOf<CallKind?>(null) }
     val callPermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ ->
+    ) { permissions ->
         val kindToStart = pendingCallKind
         pendingCallKind = null
-        if (kindToStart != null) {
+        if (kindToStart != null && permissions[Manifest.permission.RECORD_AUDIO] == true &&
+            (kindToStart == CallKind.AUDIO || permissions[Manifest.permission.CAMERA] == true)
+        ) {
             viewModel.callCoordinator.startOutgoingCall(
                 conversationId = conversationId,
                 peer = chat.peer,
@@ -440,6 +450,12 @@ fun ChatDetailScreen(
                 }
             }
         )
+
+        if (conversationId in uiState.unavailableConversations) {
+            TextButton(onClick = { viewModel.refreshConversationData(conversationId) }) {
+                Text("Couldn’t refresh messages · Retry")
+            }
+        }
 
         // Messages List
         LazyColumn(
@@ -1005,6 +1021,10 @@ private fun ProtectedMessageMediaPreview(
     apiClient: PocketBaseApiClient,
     message: ChatMessage
 ) {
+    var viewerOpen by remember(message.id, message.attachment) { mutableStateOf(false) }
+    if (viewerOpen) {
+        AttachmentViewer(message, apiClient, onDismiss = { viewerOpen = false })
+    }
     var mediaUrl by remember(message.id, message.attachment, message.localAttachmentUri) {
         mutableStateOf("")
     }
@@ -1013,6 +1033,7 @@ private fun ProtectedMessageMediaPreview(
     }
 
     LaunchedEffect(message.id, message.attachment, message.localAttachmentUri, retriedWithFreshToken) {
+        if (message.kind != MessageKind.IMAGE) return@LaunchedEffect
         if (message.localAttachmentUri.isNotBlank() &&
             (message.localAttachmentUri.startsWith("content://") || File(message.localAttachmentUri).exists())
         ) {
@@ -1029,6 +1050,7 @@ private fun ProtectedMessageMediaPreview(
     }
 
     Surface(
+        onClick = { viewerOpen = true },
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f),
         modifier = Modifier
@@ -1038,7 +1060,7 @@ private fun ProtectedMessageMediaPreview(
         if (mediaUrl.isNotBlank() && message.kind == MessageKind.IMAGE) {
             AsyncImage(
                 model = mediaUrl,
-                contentDescription = message.text.ifBlank { "Shared image" },
+                contentDescription = "Open shared image",
                 contentScale = ContentScale.Crop,
                 onError = {
                     if (!retriedWithFreshToken) {
@@ -1058,7 +1080,7 @@ private fun ProtectedMessageMediaPreview(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = message.attachment.ifBlank { message.kind.wireName.uppercase() },
+                        text = if (message.kind == MessageKind.VIDEO) "Play video" else "Open image",
                         style = MaterialTheme.typography.labelLarge
                     )
                 }

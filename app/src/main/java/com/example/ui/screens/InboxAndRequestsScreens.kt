@@ -77,6 +77,7 @@ import com.example.model.MessageRequestItem
 import com.example.model.MuteDurationOption
 import com.example.model.PeerSummary
 import com.example.repository.AppUiState
+import com.example.repository.TopLevelTab
 import com.example.repository.AppViewModel
 import com.example.ui.theme.CoralHangup
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -115,7 +116,10 @@ fun ChatsListScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (uiState.chats.isEmpty()) {
+        if (uiState.inboxSyncUnavailable) {
+            TextButton(onClick = viewModel::refreshAllAuthenticatedData) { Text("Couldn’t refresh chats · Retry") }
+        }
+        if (uiState.chats.isEmpty() && !uiState.inboxSyncUnavailable) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -135,11 +139,9 @@ fun ChatsListScreen(
                         style = MaterialTheme.typography.titleLarge
                     )
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Open the People tab to connect with friends by name or email.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    TextButton(onClick = { viewModel.selectTab(TopLevelTab.REQUESTS) }) {
+                        Text("Find people")
+                    }
                 }
             }
         } else {
@@ -448,10 +450,12 @@ private fun RecentCallRow(
     var pendingCallbackKind by remember { mutableStateOf<CallKind?>(null) }
     val callbackPermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ ->
+    ) { permissions ->
         val kindToStart = pendingCallbackKind
         pendingCallbackKind = null
-        if (kindToStart != null) {
+        if (kindToStart != null && permissions[Manifest.permission.RECORD_AUDIO] == true &&
+            (kindToStart == CallKind.AUDIO || permissions[Manifest.permission.CAMERA] == true)
+        ) {
             viewModel.callCoordinator.startOutgoingCall(
                 conversationId = call.conversation,
                 peer = peer,
@@ -572,7 +576,7 @@ fun PeopleAndRequestsScreen(
     uiState: AppUiState,
     viewModel: AppViewModel
 ) {
-    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val searchQuery = uiState.memberQuery
     var requestNotePeer by remember { mutableStateOf<PeerSummary?>(null) }
     var requestNoteText by rememberSaveable { mutableStateOf("") }
 
@@ -616,10 +620,7 @@ fun PeopleAndRequestsScreen(
         item {
             OutlinedTextField(
                 value = searchQuery,
-                onValueChange = {
-                    searchQuery = it
-                    viewModel.searchMembers(it)
-                },
+                onValueChange = viewModel::searchMembers,
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 label = { Text("Search by name or email") },
                 singleLine = true,
@@ -628,6 +629,18 @@ fun PeopleAndRequestsScreen(
                     .fillMaxWidth()
                     .testTag("member_search_input")
             )
+        }
+
+        if (uiState.isSearchingMembers) {
+            item { Text("Searching…") }
+        } else if (uiState.memberSearchFailed) {
+            item {
+                TextButton(onClick = { viewModel.searchMembers(searchQuery) }) {
+                    Text("Search unavailable · Retry")
+                }
+            }
+        } else if (searchQuery.trim().let { it.codePointCount(0, it.length) >= 2 } && uiState.searchResults.isEmpty()) {
+            item { Text("No members found.") }
         }
 
         if (uiState.searchResults.isNotEmpty()) {
@@ -662,10 +675,18 @@ fun PeopleAndRequestsScreen(
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.weight(1f)
                         )
-                        Button(onClick = { requestNotePeer = peer }) {
-                            Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Request")
+                        val chat = uiState.chats.firstOrNull { it.peer.id == peer.id }
+                        val request = uiState.requests.firstOrNull { it.peer.id == peer.id }
+                        when {
+                            chat != null -> TextButton(onClick = {
+                                viewModel.selectTab(TopLevelTab.CHATS)
+                                viewModel.openConversation(chat.id)
+                            }) { Text("Open chat") }
+                            request?.incoming == true -> TextButton(onClick = {
+                                viewModel.acceptRequest(request)
+                            }) { Text("Accept") }
+                            request != null -> Text("Request sent")
+                            else -> Button(onClick = { requestNotePeer = peer }) { Text("Request") }
                         }
                     }
                 }

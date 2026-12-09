@@ -1,17 +1,13 @@
 package com.example
 
-import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -75,7 +71,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.call.SystemNotificationAndFcmManager
@@ -111,26 +106,6 @@ class MainActivity : FragmentActivity() {
             ApunKaTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val callState by viewModel.callCoordinator.uiState.collectAsStateWithLifecycle()
-
-                // Request POST_NOTIFICATIONS on Android 13+ when signed in
-                val context = LocalContext.current
-                val notifPermLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.RequestPermission()
-                ) { _ -> }
-
-                LaunchedEffect(uiState.currentUser) {
-                    if (uiState.currentUser != null &&
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                    ) {
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.POST_NOTIFICATIONS
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (!granted) {
-                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                    }
-                }
 
                 LaunchedEffect(callState.secureBy, callState.phase) {
                     if (callState.secureBy.isNotBlank() && callState.phase != CallPhase.ENDED && callState.phase != CallPhase.IDLE) {
