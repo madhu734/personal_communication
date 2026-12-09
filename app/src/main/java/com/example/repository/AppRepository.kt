@@ -568,7 +568,7 @@ class AppViewModel internal constructor(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.message ?: "Sign-in failed. Please check your credentials."
+                        errorMessage = e.userFacingMessage("Sign-in failed. Please check your credentials.")
                     )
                 }
             }
@@ -607,7 +607,7 @@ class AppViewModel internal constructor(
                 refreshAllAuthenticatedData()
             } catch (e: Exception) {
                 _uiState.update {
-                    it.copy(isLoading = false, errorMessage = e.message ?: "Registration failed.")
+                    it.copy(isLoading = false, errorMessage = e.userFacingMessage("Registration failed."))
                 }
             }
         }
@@ -626,7 +626,7 @@ class AppViewModel internal constructor(
                 }
             } catch (e: Exception) {
                 _uiState.update {
-                    it.copy(errorMessage = e.message ?: "Could not request recovery code.")
+                    it.copy(errorMessage = e.userFacingMessage("Could not request recovery code."))
                 }
             }
         }
@@ -657,7 +657,7 @@ class AppViewModel internal constructor(
                 signIn(email, newPassword)
             } catch (e: Exception) {
                 _uiState.update {
-                    it.copy(isLoading = false, errorMessage = e.message ?: "Recovery failed.")
+                    it.copy(isLoading = false, errorMessage = e.userFacingMessage("Recovery failed."))
                 }
             }
         }
@@ -675,7 +675,7 @@ class AppViewModel internal constructor(
                     it.copy(bannerMessage = "Password reset link sent to your email.")
                 }
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = e.message ?: "Failed to request reset link.") }
+                _uiState.update { it.copy(errorMessage = e.userFacingMessage("Failed to request reset link.")) }
             }
         }
     }
@@ -692,7 +692,7 @@ class AppViewModel internal constructor(
                     it.copy(bannerMessage = "Confirmation link sent to $newEmail.")
                 }
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = e.message ?: "Failed to request email change.") }
+                _uiState.update { it.copy(errorMessage = e.userFacingMessage("Failed to request email change.")) }
             }
         }
     }
@@ -803,6 +803,14 @@ class AppViewModel internal constructor(
         }
     }
 
+    private fun Exception.userFacingMessage(fallback: String): String = when {
+        this is IOException -> "Couldn’t connect. Check your connection and try again."
+        this is ApiException && statusCode == 429 -> "Too many requests. Wait a moment and try again."
+        this is ApiException && statusCode >= 500 -> "The server is unavailable. Try again in a moment."
+        this is ApiException -> message.ifBlank { fallback }
+        else -> fallback
+    }
+
     /**
      * Validates the current session against `GET /api/app/account/session` when a 401 occurs.
      * If the server confirms that the session ended, clears local credentials and private cached
@@ -819,7 +827,7 @@ class AppViewModel internal constructor(
         _uiState.update {
             it.copy(
                 isLoading = false,
-                errorMessage = e.message ?: defaultMsg
+                errorMessage = e.userFacingMessage(defaultMsg)
             )
         }
     }
@@ -1901,7 +1909,7 @@ class AppViewModel internal constructor(
                 }
                 _uiState.update { state ->
                     state.copy(
-                        errorMessage = e.message ?: "Could not delete message for you.",
+                        errorMessage = e.userFacingMessage("Could not delete message for you."),
                         retryableAction = RetryableAction.DeleteMessageForMe(message)
                     )
                 }
@@ -1945,7 +1953,7 @@ class AppViewModel internal constructor(
                 }
                 _uiState.update { state ->
                     state.copy(
-                        errorMessage = e.message ?: "Could not delete message for everyone.",
+                        errorMessage = e.userFacingMessage("Could not delete message for everyone."),
                         retryableAction = RetryableAction.DeleteMessageForEveryone(message)
                     )
                 }

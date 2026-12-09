@@ -945,7 +945,7 @@ class PocketBaseApiClient(
             val json = JSONObject(rawBody)
             json.optString("message").ifBlank { "HTTP $code" }
         } catch (_: Exception) {
-            rawBody.ifBlank { "HTTP $code" }
+            "Request failed (HTTP $code)."
         }
         return ApiException(
             statusCode = code,

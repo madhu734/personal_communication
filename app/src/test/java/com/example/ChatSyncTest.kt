@@ -1,0 +1,95 @@
+package com.example
+
+import android.app.Application
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import com.example.model.UserRecord
+import com.example.network.PocketBaseApiClient
+import com.example.network.PocketBaseRealtimeClient
+import com.example.repository.AppViewModel
+import com.example.storage.SessionAndMuteStore
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.IOException
+import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ChatSyncTest {
+    private fun viewModel(respond: (Request) -> String): AppViewModel {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val store = SessionAndMuteStore(app, "sync_test").apply {
+            saveSession("session", UserRecord("me", "Me", "me@example.invalid"))
+        }
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(respond(req).toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        return AppViewModel(app, store, PocketBaseApiClient(store, client),
+            PocketBaseRealtimeClient(store, enableNetworkSse = false), autoInitialize = false)
+    }
+
+    @Test
+    fun inboxSurvivesAnOutageAndClearsItsRetryStateOnRecovery() = runBlocking {
+        var offline = false
+        val vm = viewModel { req ->
+            when (req.url.encodedPath) {
+                "/api/app/inbox" -> {
+                    if (offline) throw IOException("offline")
+                    """{"chats":[{"id":"chat","peer":{"id":"peer","name":"Friend"}}],"requests":[]}"""
+                }
+                "/api/app/account/session" -> """{"active":true}"""
+                else -> """{"items":[]}"""
+            }
+        }
+        vm.reconcileAuthenticatedDataInternal()
+        offline = true
+        vm.reconcileAuthenticatedDataInternal()
+        assertEquals("chat", vm.uiState.value.chats.single().id)
+        assertNull(vm.uiState.value.errorMessage)
+        assertTrue(vm.uiState.value.inboxSyncUnavailable)
+        offline = false
+        vm.reconcileAuthenticatedDataInternal()
+        assertFalse(vm.uiState.value.inboxSyncUnavailable)
+    }
+
+    @Test
+    fun directorySearchOnlySendsTheSettledQueryAndClearingRemovesResults() {
+        val queries = CopyOnWriteArrayList<String>()
+        val vm = viewModel { req ->
+            queries.add(req.url.queryParameter("q").orEmpty())
+            """[{"id":"peer","name":"Friend"}]"""
+        }
+        val main = shadowOf(Looper.getMainLooper())
+        vm.searchMembers("Fr")
+        vm.searchMembers("Friend")
+        main.idleFor(Duration.ofMillis(301))
+        val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
+        while (vm.uiState.value.isSearchingMembers && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            main.idle()
+        }
+        assertEquals(listOf("Friend"), queries.toList())
+        assertEquals("peer", vm.uiState.value.searchResults.single().id)
+        vm.searchMembers("")
+        main.idleFor(Duration.ofMillis(301))
+        assertTrue(vm.uiState.value.searchResults.isEmpty())
+        assertEquals(1, queries.size)
+    }
+}
