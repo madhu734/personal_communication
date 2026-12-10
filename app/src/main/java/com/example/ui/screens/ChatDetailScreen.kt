@@ -15,6 +15,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -150,7 +152,8 @@ fun ChatDetailScreen(
                 Column {
                     Text("Remove your messages, media and call history with ${chat.peer.name}.")
                     Row(verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { alsoDeleteForPeer = !alsoDeleteForPeer }) {
+                        modifier = Modifier.toggleable(value = alsoDeleteForPeer, role = Role.Checkbox,
+                            onValueChange = { alsoDeleteForPeer = it })) {
                         Checkbox(checked = alsoDeleteForPeer, onCheckedChange = null)
                         Text("Also delete for ${chat.peer.name}", modifier = Modifier.padding(12.dp))
                     }

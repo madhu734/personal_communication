@@ -1525,10 +1525,11 @@ class AppViewModel internal constructor(
             "conversation_members" -> {
                 val member = PocketBaseApiClient.parseConversationMember(event.record)
                 val convId = member.conversation
+                if (convId in removedConversations) return
                 val currentMembers = _uiState.value.membersByConversation[convId].orEmpty()
                 val nextMembers = currentMembers.filterNot {
                     it.id == member.id || (it.conversation == convId && it.user == member.user)
-                } + member
+                } + listOfNotNull(member.takeUnless { event.action == "delete" })
                 _uiState.update { state ->
                     state.copy(
                         membersByConversation = state.membersByConversation + (convId to nextMembers)
@@ -1545,6 +1546,7 @@ class AppViewModel internal constructor(
                 }
                 if (suppress) return
                 val convId = reaction.conversation
+                if (convId in removedConversations) return
                 val current = _uiState.value.reactionsByConversation[convId].orEmpty()
                 val next = if (event.action == "delete") {
                     current.filterNot { it.id == reaction.id }
@@ -1616,7 +1618,8 @@ class AppViewModel internal constructor(
             typingStopDebounceJob?.cancel()
             if (snapshot.isRecordingVoiceNote) finishVoiceNoteRecording(id, cancel = true)
         }
-        snapshot.messagesByConversation[id].orEmpty().forEach { clearCachedMediaForMessage(it.id) }
+        snapshot.messagesByConversation[id].orEmpty().filter { it.attachment.isNotBlank() }
+            .forEach { clearCachedMediaForMessage(it.id) }
         pendingMessageStore.list(user).filter { it.message.conversation == id }.forEach {
             pendingRetryAttachments.remove(it.message.clientMessageId)
             pendingMessageStore.remove(user, it.message.clientMessageId)
@@ -1868,6 +1871,7 @@ class AppViewModel internal constructor(
         localUriString: String = ""
     ) {
         val ownUser = _uiState.value.currentUser ?: return
+        if (conversationId in removedConversations) return
         val clientMsgId = existingClientMessageId ?: UUID.randomUUID().toString()
         if (!sendingMessageIds.add(clientMsgId)) return
         val nowIso = Instant.now().toString()
@@ -1929,7 +1933,10 @@ class AppViewModel internal constructor(
                         deliveryState = MessageDeliveryState.SENT
                     )
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (conversationId in removedConversations || _uiState.value.currentUser?.id != ownUser.id) return@launch
                 replaceMessageByClientId(
                     conversationId = conversationId,
                     clientMessageId = clientMsgId,
