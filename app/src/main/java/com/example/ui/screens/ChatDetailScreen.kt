@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -139,6 +140,33 @@ fun ChatDetailScreen(
     var customEmojiTargetMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var customEmojiInput by rememberSaveable { mutableStateOf("") }
 
+    var showDeleteChat by rememberSaveable(conversationId) { mutableStateOf(false) }
+    var alsoDeleteForPeer by rememberSaveable(conversationId) { mutableStateOf(false) }
+    if (showDeleteChat) {
+        AlertDialog(
+            onDismissRequest = { showDeleteChat = false },
+            title = { Text("Delete conversation?") },
+            text = {
+                Column {
+                    Text("Remove your messages, media and call history with ${chat.peer.name}.")
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { alsoDeleteForPeer = !alsoDeleteForPeer }) {
+                        Checkbox(checked = alsoDeleteForPeer, onCheckedChange = null)
+                        Text("Also delete for ${chat.peer.name}", modifier = Modifier.padding(12.dp))
+                    }
+                    Text(if (alsoDeleteForPeer) "This permanently deletes the conversation for both people."
+                         else "The other person will keep their history.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteChat = false
+                    viewModel.deleteConversation(conversationId, alsoDeleteForPeer)
+                }) { Text(if (alsoDeleteForPeer) "Delete for both" else "Delete for me", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteChat = false }) { Text("Cancel") } }
+        )
+    }
     val listState = rememberLazyListState()
 
     LaunchedEffect(uiState.editingMessage) {
@@ -426,6 +454,10 @@ fun ChatDetailScreen(
                         expanded = showOverflowMenu,
                         onDismissRequest = { showOverflowMenu = false }
                     ) {
+                        DropdownMenuItem(
+                            text = { Text("Delete conversation", color = MaterialTheme.colorScheme.error) },
+                            onClick = { showOverflowMenu = false; alsoDeleteForPeer = false; showDeleteChat = true }
+                        )
                         if (chat.isMuted) {
                             DropdownMenuItem(
                                 text = { Text("Unmute Notifications") },

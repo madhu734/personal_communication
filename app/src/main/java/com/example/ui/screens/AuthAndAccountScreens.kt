@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -151,17 +154,10 @@ fun AuthScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color = androidx.compose.ui.graphics.Color(0xFF103C39),
                 modifier = Modifier.size(72.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Call,
-                        contentDescription = "Apun Ka Communication",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(36.dp)
-                    )
-                }
+                Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = "Apun Ka Communication")
             }
 
             Spacer(modifier = Modifier.height(16.dp))

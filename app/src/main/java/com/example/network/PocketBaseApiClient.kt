@@ -673,6 +673,11 @@ class PocketBaseApiClient(
             parseChatMessage(executeJson(req, isAuthCheck = false))
         }
 
+    suspend fun deleteConversation(id: String, forBoth: Boolean) = withContext(Dispatchers.IO) {
+        val scope = if (forBoth) "everyone" else "me"
+        executeNoContent(authenticatedBuilder("/api/app/conversations/$id?scope=$scope").delete().build())
+    }
+
     suspend fun deleteMessageForMe(messageId: String) = withContext(Dispatchers.IO) {
         val url = "$baseUrl/api/app/messages/$messageId".toHttpUrlOrNull()!!
             .newBuilder()

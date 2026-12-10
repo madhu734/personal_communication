@@ -155,6 +155,10 @@ class AppViewModel internal constructor(
     // Tracks failed outgoing attachment files by clientMessageId for idempotent retry
     private val pendingRetryAttachments = mutableMapOf<String, Pair<File, String>>()
     private val pendingMessageStore by lazy { PendingMessageStore(getApplication()) }
+    private var conversationRevision = 0L
+    private val removedConversations = mutableSetOf<String>()
+    private val deletingConversations = mutableSetOf<String>()
+    private var retryQueueAfterInbox = false
     private val sendingMessageIds = mutableSetOf<String>()
 
     // Monotonic delete/hide tracking so stale HTTP responses or SSE events never restore deleted content
@@ -194,11 +198,11 @@ class AppViewModel internal constructor(
         viewModelScope.launch {
             realtimeClient.onReconnected.collect {
                 if (_uiState.value.currentUser != null) {
+                    retryQueueAfterInbox = true
                     refreshAllAuthenticatedData()
                     _uiState.value.selectedConversationId?.takeIf {
                         it in _uiState.value.unavailableConversations
                     }?.let(::refreshConversationData)
-                    retryPendingMessages()
                 }
             }
         }
@@ -776,6 +780,10 @@ class AppViewModel internal constructor(
      * connection, cancels notifications, and returns to the Sign-In state.
      */
     fun performLocalSignOutCleanup(reasonBanner: String?) {
+        conversationRevision++
+        removedConversations.clear()
+        deletingConversations.clear()
+        retryQueueAfterInbox = false
         memberSearchJob?.cancel()
         inboxSyncJob?.cancel()
         inboxRefreshRequested = false
@@ -899,6 +907,7 @@ class AppViewModel internal constructor(
     }
 
     internal suspend fun reconcileAuthenticatedDataInternal() {
+        val revision = conversationRevision
         val ownUser = _uiState.value.currentUser ?: return
         try {
             val (sessionValid, inbox, allMembers, serverHides) = coroutineScope {
@@ -931,6 +940,7 @@ class AppViewModel internal constructor(
             }
 
             if (_uiState.value.currentUser?.id != ownUser.id) return
+            if (revision != conversationRevision) return
             if (!sessionValid) {
                 performLocalSignOutCleanup("Your session ended on this device. Please sign in again.")
                 return
@@ -946,7 +956,15 @@ class AppViewModel internal constructor(
                 }
             }
 
-            val membersMap = allMembers?.groupBy { it.conversation } ?: _uiState.value.membersByConversation
+            val visible = inbox.chats.mapTo(mutableSetOf()) { it.id }
+            val stateBeforeSync = _uiState.value
+            val previous = stateBeforeSync.chats.map { it.id } + stateBeforeSync.messagesByConversation.keys +
+                listOfNotNull(stateBeforeSync.selectedConversationId)
+            (previous.toSet() - visible).forEach { forgetConversation(it, ownUser.id) }
+            removedConversations.removeAll(visible)
+            val inboxRevision = conversationRevision
+            val membersMap = (allMembers?.groupBy { it.conversation } ?: _uiState.value.membersByConversation)
+                .filterKeys { it in visible }
 
             // Show inbox list immediately so UI never feels frozen
             _uiState.update {
@@ -959,6 +977,10 @@ class AppViewModel internal constructor(
             }
             recomputeChatsSummary()
 
+            if (retryQueueAfterInbox) {
+                retryQueueAfterInbox = false
+                retryPendingMessages()
+            }
             val selectedConvId = _uiState.value.selectedConversationId
             val inCallConvId = callCoordinator.uiState.value.conversationId
                 .takeIf { it.isNotBlank() && callCoordinator.uiState.value.phase != com.example.model.CallPhase.IDLE }
@@ -1012,6 +1034,7 @@ class AppViewModel internal constructor(
             }
 
             if (_uiState.value.currentUser?.id != ownUser.id) return
+            if (conversationRevision != inboxRevision) return
             val updatedMessagesMap = _uiState.value.messagesByConversation.toMutableMap()
             val updatedReactionsMap = _uiState.value.reactionsByConversation.toMutableMap()
 
@@ -1067,7 +1090,7 @@ class AppViewModel internal constructor(
                     it in hiddenSnapshot || it in deletedSnapshot
                 } == true
                 state.copy(
-                    recentCalls = calls ?: state.recentCalls,
+                    recentCalls = (calls ?: state.recentCalls).filter { it.conversation in visible },
                     messagesByConversation = updatedMessagesMap,
                     reactionsByConversation = updatedReactionsMap,
                     replyTargetMessage = if (clearReply) null else state.replyTargetMessage,
@@ -1096,6 +1119,8 @@ class AppViewModel internal constructor(
     }
 
     internal suspend fun reconcileConversationDataInternal(conversationId: String) {
+        val revision = conversationRevision
+        if (conversationId in removedConversations) return
         if (conversationId.isBlank()) return
         val ownUser = _uiState.value.currentUser ?: return
         try {
@@ -1123,6 +1148,7 @@ class AppViewModel internal constructor(
             }
 
             if (_uiState.value.currentUser?.id != ownUser.id) return
+            if (revision != conversationRevision) return
             if (serverHides != null) {
                 synchronized(deleteStateLock) {
                     serverHides.forEach { hide ->
@@ -1410,6 +1436,7 @@ class AppViewModel internal constructor(
             "messages" -> {
                 val parsed = PocketBaseApiClient.parseChatMessage(event.record)
                 val convId = parsed.conversation
+                if (convId in removedConversations) { refreshAllAuthenticatedData(); return }
                 val isHidden = synchronized(deleteStateLock) {
                     if (event.action == "delete") {
                         hiddenMessageIds.add(parsed.id)
@@ -1535,6 +1562,12 @@ class AppViewModel internal constructor(
 
             "calls" -> {
                 val callRec = PocketBaseApiClient.parseCallRecord(event.record)
+                if (event.action == "delete") {
+                    callCoordinator.onRemoteCallEnded(callRec.id)
+                    _uiState.update { it.copy(recentCalls = it.recentCalls.filterNot { row -> row.id == callRec.id }) }
+                    return
+                }
+                if (callRec.conversation in removedConversations) { refreshAllAuthenticatedData(); return }
                 callCoordinator.onCallRecordUpdated(callRec)
                 val currentCalls = _uiState.value.recentCalls.filterNot { it.id == callRec.id }
                 _uiState.update { state ->
@@ -1553,6 +1586,58 @@ class AppViewModel internal constructor(
     fun selectTab(tab: TopLevelTab) {
         _uiState.update { it.copy(activeTab = tab) }
         recomputeChatsSummary()
+    }
+
+    fun deleteConversation(id: String, forBoth: Boolean) {
+        val user = _uiState.value.currentUser ?: return
+        if (!deletingConversations.add(id)) return
+        viewModelScope.launch {
+            try {
+                apiClient.deleteConversation(id, forBoth)
+                if (_uiState.value.currentUser?.id != user.id) return@launch
+                forgetConversation(id, user.id)
+                refreshAllAuthenticatedData()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_uiState.value.currentUser?.id == user.id) handleApiFailure(e, "Could not delete this conversation.")
+            } finally {
+                deletingConversations.remove(id)
+            }
+        }
+    }
+
+    private fun forgetConversation(id: String, user: String) {
+        conversationRevision++
+        removedConversations.add(id)
+        val snapshot = _uiState.value
+        if (snapshot.selectedConversationId == id) {
+            presenceTickerJob?.cancel()
+            typingStopDebounceJob?.cancel()
+            if (snapshot.isRecordingVoiceNote) finishVoiceNoteRecording(id, cancel = true)
+        }
+        snapshot.messagesByConversation[id].orEmpty().forEach { clearCachedMediaForMessage(it.id) }
+        pendingMessageStore.list(user).filter { it.message.conversation == id }.forEach {
+            pendingRetryAttachments.remove(it.message.clientMessageId)
+            pendingMessageStore.remove(user, it.message.clientMessageId)
+        }
+        sessionStore.clearConversationMute(user, id)
+        SystemNotificationAndFcmManager.cancelConversationNotification(getApplication(), id)
+        val call = callCoordinator.uiState.value
+        if (call.conversationId == id && call.callId.isNotBlank()) callCoordinator.onRemoteCallEnded(call.callId)
+        _uiState.update { state ->
+            state.copy(
+                selectedConversationId = state.selectedConversationId?.takeUnless { it == id },
+                chats = state.chats.filterNot { it.id == id },
+                messagesByConversation = state.messagesByConversation - id,
+                reactionsByConversation = state.reactionsByConversation - id,
+                membersByConversation = state.membersByConversation - id,
+                unavailableConversations = state.unavailableConversations - id,
+                recentCalls = state.recentCalls.filterNot { it.conversation == id },
+                replyTargetMessage = state.replyTargetMessage?.takeUnless { it.conversation == id },
+                editingMessage = state.editingMessage?.takeUnless { it.conversation == id }
+            )
+        }
     }
 
     fun openConversation(conversationId: String?) {
@@ -1862,6 +1947,7 @@ class AppViewModel internal constructor(
         clientMessageId: String,
         replacement: ChatMessage
     ) {
+        if (conversationId in removedConversations || _uiState.value.currentUser?.id != replacement.sender) return
         val list = _uiState.value.messagesByConversation[conversationId].orEmpty()
             .filterNot { it.clientMessageId == clientMessageId || it.id == replacement.id }
         _uiState.update { state ->
