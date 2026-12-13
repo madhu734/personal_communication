@@ -247,7 +247,7 @@ fun ChatDetailScreen(
                         Text("View once", modifier = Modifier.padding(12.dp))
                     }
                     if (once) {
-                        Text("They can open it once. Android blocks screenshots. Browsers cannot block screen capture.")
+                        Text("They get one opening, even if the download stops. Browsers and modified Android devices may allow screenshots.")
                         if (composerText.isNotBlank()) Text("Your caption will stay in the composer.")
                     } else if (composerText.isNotBlank()) Text(composerText, maxLines = 3)
                 }
