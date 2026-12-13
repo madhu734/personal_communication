@@ -1,10 +1,13 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Paint
+import android.graphics.RectF
 import android.media.MediaPlayer
 import android.view.SurfaceHolder
 import android.view.SurfaceView
-import androidx.compose.foundation.Image
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,13 +28,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.model.ChatMessage
@@ -55,6 +59,10 @@ internal fun OnceViewer(message: ChatMessage, api: PocketBaseApiClient, onDismis
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)
     ) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         LaunchedEffect(message.id) {
             try {
                 val temp = File.createTempFile("once-", ".tmp", context.cacheDir)
@@ -94,13 +102,46 @@ internal fun OnceViewer(message: ChatMessage, api: PocketBaseApiClient, onDismis
                             }
                             if (bitmap == null) failed = true
                         }
-                        bitmap?.let { Image(it.asImageBitmap(), "View once photo", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                        bitmap?.let { OncePhoto(it) }
                     }
                 }
             }
             Text("View once  ·  Closing removes this media", color = Color.White)
         }
     }
+}
+
+// Keep pixels off the ordinary Compose window even if the device strips the
+// dialog's secure flag. As with video, secure the surface before attachment.
+@Composable
+private fun OncePhoto(bitmap: Bitmap) {
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { context ->
+            SurfaceView(context).apply {
+                setSecure(true)
+                contentDescription = "View once photo"
+                holder.addCallback(object : SurfaceHolder.Callback {
+                    override fun surfaceCreated(holder: SurfaceHolder) = Unit
+                    override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                        if (width <= 0 || height <= 0 || !holder.surface.isValid) return
+                        val canvas = holder.lockCanvas() ?: return
+                        try {
+                            canvas.drawColor(android.graphics.Color.BLACK)
+                            val scale = minOf(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
+                            val x = (width - bitmap.width * scale) / 2f
+                            val y = (height - bitmap.height * scale) / 2f
+                            val bounds = RectF(x, y, width - x, height - y)
+                            canvas.drawBitmap(bitmap, null, bounds, Paint(Paint.FILTER_BITMAP_FLAG))
+                        } finally {
+                            holder.unlockCanvasAndPost(canvas)
+                        }
+                    }
+                })
+            }
+        }
+    )
 }
 
 internal fun decodeOncePhoto(file: RandomAccessFile): android.graphics.Bitmap? {
