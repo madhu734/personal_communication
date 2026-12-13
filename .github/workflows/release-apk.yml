@@ -128,10 +128,12 @@ jobs:
             RELEASE_TAG="v1.0.${GITHUB_RUN_NUMBER}"
           fi
 
-          CLEAN_APK="Apun-Ka-Communication-${RELEASE_TAG}-signed.apk"
-          LATEST_APK="Apun-Ka-Communication-latest.apk"
+          CLEAN_APK="Easy-Communication-${RELEASE_TAG}-signed.apk"
+          LATEST_APK="Easy-Communication-latest.apk"
           cp "$RAW_APK" "$CLEAN_APK"
           cp "$RAW_APK" "$LATEST_APK"
+          # Old app versions and bookmarked direct links still request this asset.
+          cp "$RAW_APK" Apun-Ka-Communication-latest.apk
 
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "apk_path=$CLEAN_APK" >> "$GITHUB_OUTPUT"
@@ -140,7 +142,7 @@ jobs:
       - name: Upload Signed APK to Workflow Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Apun-Ka-Communication-${{ steps.apk.outputs.release_tag }}-signed-apk
+          name: Easy-Communication-${{ steps.apk.outputs.release_tag }}-signed-apk
           path: |
             ${{ steps.apk.outputs.apk_path }}
           if-no-files-found: error
@@ -149,9 +151,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.apk.outputs.release_tag }}
-          name: "Apun Ka Communication ${{ steps.apk.outputs.release_tag }}"
+          name: "Easy Communication ${{ steps.apk.outputs.release_tag }}"
           body: |
-            ### Apun Ka Communication — Signed Android Release (${{ steps.apk.outputs.release_tag }})
+            ### Easy Communication — Signed Android Release (${{ steps.apk.outputs.release_tag }})
 
             - **Application ID**: `me.tmadhu.mandychat`
             - **Commit**: `${{ github.sha }}`
@@ -159,6 +161,7 @@ jobs:
           files: |
             ${{ steps.apk.outputs.apk_path }}
             ${{ steps.apk.outputs.latest_apk_path }}
+            Apun-Ka-Communication-latest.apk
           draft: false
           prerelease: false
           make_latest: "true"

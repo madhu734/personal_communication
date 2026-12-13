@@ -48,7 +48,7 @@ private val LightColorScheme = lightColorScheme(
 )
 
 @Composable
-fun ApunKaTheme(
+fun EasyCommunicationTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
@@ -66,5 +66,5 @@ fun MyApplicationTheme(
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    ApunKaTheme(darkTheme = darkTheme, content = content)
+    EasyCommunicationTheme(darkTheme = darkTheme, content = content)
 }

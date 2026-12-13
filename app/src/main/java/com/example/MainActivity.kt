@@ -92,7 +92,7 @@ import com.example.ui.screens.PeopleAndRequestsScreen
 import com.example.ui.screens.RecentCallsScreen
 import com.example.ui.screens.SetBackupPinDialog
 import com.example.ui.screens.promptDeviceBiometricAuth
-import com.example.ui.theme.ApunKaTheme
+import com.example.ui.theme.EasyCommunicationTheme
 import com.example.ui.theme.CoralHangup
 
 class MainActivity : FragmentActivity() {
@@ -105,7 +105,7 @@ class MainActivity : FragmentActivity() {
         handleIncomingIntent(intent)
 
         setContent {
-            ApunKaTheme {
+            EasyCommunicationTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val callState by viewModel.callCoordinator.uiState.collectAsStateWithLifecycle()
 
@@ -126,7 +126,7 @@ class MainActivity : FragmentActivity() {
                 if (callState.isInPipMode && callState.phase != CallPhase.IDLE) {
                     OsPipCallSurface(callState = callState, viewModel = viewModel)
                 } else {
-                    ApunKaRootContent(
+                    EasyCommunicationRootContent(
                         uiState = uiState,
                         callState = callState,
                         viewModel = viewModel,
@@ -213,7 +213,7 @@ class MainActivity : FragmentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ApunKaRootContent(
+fun EasyCommunicationRootContent(
     uiState: AppUiState,
     callState: com.example.model.ActiveCallUiState,
     viewModel: AppViewModel,
@@ -302,7 +302,7 @@ fun ApunKaRootContent(
                             ),
                             title = {
                                 Text(
-                                    text = "Apun Ka Communication",
+                                    text = "Easy Communication",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -513,7 +513,7 @@ private fun BiometricAppLockOverlay(
         if (!usePinMode) {
             promptDeviceBiometricAuth(
                 context = context,
-                title = "Apun Ka Communication Locked",
+                title = "Easy Communication Locked",
                 subtitle = "Unlock with fingerprint, face, or screen lock",
                 onSuccess = onBiometricUnlocked,
                 onFallbackNoHardware = {
@@ -554,7 +554,7 @@ private fun BiometricAppLockOverlay(
             }
 
             Text(
-                text = "Apun Ka Communication Locked",
+                text = "Easy Communication Locked",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
@@ -616,7 +616,7 @@ private fun BiometricAppLockOverlay(
                         onClearPinError()
                         promptDeviceBiometricAuth(
                             context = context,
-                            title = "Apun Ka Communication Locked",
+                            title = "Easy Communication Locked",
                             subtitle = "Unlock with fingerprint, face, or screen lock",
                             onSuccess = onBiometricUnlocked,
                             onFallbackNoHardware = { usePinMode = true }
@@ -639,7 +639,7 @@ private fun BiometricAppLockOverlay(
                     onClick = {
                         promptDeviceBiometricAuth(
                             context = context,
-                            title = "Apun Ka Communication Locked",
+                            title = "Easy Communication Locked",
                             subtitle = "Unlock with fingerprint, face, or screen lock",
                             onSuccess = onBiometricUnlocked,
                             onFallbackNoHardware = { usePinMode = true }

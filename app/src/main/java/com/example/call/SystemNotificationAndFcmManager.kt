@@ -49,7 +49,7 @@ import com.example.model.MuteDurationOption
 import com.example.model.WatermarkCursorUtils
 import com.example.network.PocketBaseApiClient
 import com.example.storage.SessionAndMuteStore
-import com.example.ui.theme.ApunKaTheme
+import com.example.ui.theme.EasyCommunicationTheme
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
@@ -63,7 +63,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Coordinates:
- * 1. FCM `incoming_call` and `new_message` push payloads (`ApunKaMessagingService`).
+ * 1. FCM `incoming_call` and `new_message` push payloads (`EasyCommunicationMessagingService`).
  * 2. High-importance `NotificationCompat.CallStyle` notifications with Answer/Decline/Hang-up.
  * 3. Per-conversation grouped `MessagingStyle` notifications with inline `RemoteInput` **Reply**
  *    (retaining `client_message_id` on retry) and **Mute** duration picker (`1h, 2h, 8h, 1d, Always`).
@@ -200,7 +200,7 @@ object SystemNotificationAndFcmManager {
 
         val publicFallback = NotificationCompat.Builder(context, CHANNEL_CALLS)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("Apun Ka Communication")
+            .setContentTitle("Easy Communication")
             .setContentText(if (isIncoming) "Incoming call" else "Ongoing call")
             .build()
 
@@ -399,7 +399,7 @@ object SystemNotificationAndFcmManager {
 
         val publicFallback = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("Apun Ka Communication")
+            .setContentTitle("Easy Communication")
             .setContentText("New private message")
             .build()
 
@@ -491,7 +491,7 @@ object SystemNotificationAndFcmManager {
 /**
  * Handles FCM data messages (`incoming_call` and `new_message`) and token registration updates.
  */
-class ApunKaMessagingService : FirebaseMessagingService() {
+class EasyCommunicationMessagingService : FirebaseMessagingService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
@@ -824,7 +824,7 @@ class MutePickerDialogActivity : ComponentActivity() {
         val userId = store.getUserRecord()?.id.orEmpty().ifBlank { "default_user" }
 
         setContent {
-            ApunKaTheme {
+            EasyCommunicationTheme {
                 MuteDurationPickerCard(
                     peerName = peerName,
                     onSelectOption = { option ->

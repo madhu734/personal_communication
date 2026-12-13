@@ -157,13 +157,13 @@ fun AuthScreen(
                 color = androidx.compose.ui.graphics.Color(0xFF103C39),
                 modifier = Modifier.size(72.dp)
             ) {
-                Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = "Apun Ka Communication")
+                Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = "Easy Communication")
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "Apun Ka Communication",
+                text = "Easy Communication",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground

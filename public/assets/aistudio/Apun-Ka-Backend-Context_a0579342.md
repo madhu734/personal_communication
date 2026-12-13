@@ -1,4 +1,4 @@
-# Apun Ka Communication — current service and Android handoff
+# Easy Communication — current service and Android handoff
 
 Verified 15 November 2026, Asia/Dhaka. The public repository's `main`, the local implementation, and the finished Coolify deployment matched commit `fd663e2d2bce506e322d89fe4c1d9a6d2bec0463`. The public web page and health endpoint responded successfully. The application collection metadata below was checked against live PocketBase. No user records or secret values are included. [GitHub repository](https://github.com/madhu734/apun-ka-communication) · [Verified source revision](https://github.com/madhu734/apun-ka-communication/tree/fd663e2d2bce506e322d89fe4c1d9a6d2bec0463)
 
@@ -6,12 +6,12 @@ Verified 15 November 2026, Asia/Dhaka. The public repository's `main`, the local
 
 | Component | Current implementation |
 |---|---|
-| Product | Apun Ka Communication, a private one-to-one chat and audio/video calling service |
+| Product | Easy Communication, a private one-to-one chat and audio/video calling service |
 | Web | [chat.tmadhu.me](https://chat.tmadhu.me/). Vanilla JavaScript and CSS, Vite 8.3.8, PocketBase JS SDK 0.29.0, LiveKit JS SDK 2.24.1, and a small Web Push service worker |
 | Backend and database | Go 1.27.4 application embedding PocketBase 0.40.6. PocketBase owns SQLite data, auth, collections, files, and realtime. The Go application adds account, chat, call, and push routes |
 | Native API origin | `https://pb.tmadhu.me`. Health `GET /api/app/health` returns `status` and `callingConfigured` |
 | Media | Separate LiveKit server v1.13.11. Use the WebSocket URL returned by the call token endpoint. Production signals at `wss://lk.tmadhu.me`, with authenticated TURN/TLS at `turn.tmadhu.me:443` |
-| Runtime | One Coolify Docker Compose resource at **Apun Ka Projects → goriber saas → Apun Ka Communication**. The `backend` container serves the web build, Go routes, and PocketBase/SQLite. A second `livekit` container runs the media server |
+| Runtime | One Coolify Docker Compose resource at **Apun Ka Projects → goriber saas → Easy Communication**. The `backend` container serves the web build, Go routes, and PocketBase/SQLite. A second `livekit` container runs the media server |
 | Persistence | PocketBase data and media use a host-mounted volume. Daily backups start at 02:00 Dhaka time with a seven-date retention window. They share the server disk |
 | Publishing | A signed GitHub push webhook deploys `main`. Changes on that branch can redeploy production. Put the native Android source in its own repository or a separate project directory and keep the production deployment branch out of AI Studio's write path |
 

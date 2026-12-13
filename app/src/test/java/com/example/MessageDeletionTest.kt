@@ -23,7 +23,7 @@ import com.example.storage.SessionAndMuteStore
 import com.example.ui.screens.ChatDetailScreen
 import com.example.ui.screens.InCallChatSheetContent
 import com.example.ui.screens.MessageActionAndReactionSheet
-import com.example.ui.theme.ApunKaTheme
+import com.example.ui.theme.EasyCommunicationTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -170,7 +170,7 @@ class MessageDeletionTest {
         val targetState = androidx.compose.runtime.mutableStateOf(sentActive to true)
 
         composeRule.setContent {
-            ApunKaTheme {
+            EasyCommunicationTheme {
                 val (msg, isOwn) = targetState.value
                 MessageActionAndReactionSheet(
                     message = msg,
@@ -570,7 +570,7 @@ class MessageDeletionTest {
             awaitCondition { vm.uiState.value.messagesByConversation["conv_1"]?.size == 2 }
 
             composeRule.setContent {
-                ApunKaTheme {
+                EasyCommunicationTheme {
                     ChatDetailScreen(
                         conversationId = "conv_1",
                         uiState = vm.uiState.value,
@@ -621,7 +621,7 @@ class MessageDeletionTest {
             awaitCondition { vm.uiState.value.messagesByConversation["conv_1"]?.size == 2 }
 
             composeRule.setContent {
-                ApunKaTheme {
+                EasyCommunicationTheme {
                     InCallChatSheetContent(
                         conversationId = "conv_1",
                         peerName = "Madhu",

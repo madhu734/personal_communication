@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Apun Ka Communication</string>
+    <string name="app_name">Easy Communication</string>
     <string name="notif_channel_calls_name">Incoming &amp; Active Calls</string>
     <string name="notif_channel_calls_desc">High-priority ringing and ongoing call controls</string>
     <string name="notif_channel_messages_name">Direct Messages</string>

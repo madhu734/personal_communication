@@ -31,10 +31,10 @@ import org.robolectric.annotation.Config
 class ExampleRobolectricTest {
 
     @Test
-    fun `app name matches Apun Ka Communication`() {
+    fun `app name matches Easy Communication`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("Apun Ka Communication", appName)
+        assertEquals("Easy Communication", appName)
     }
 
     @Test

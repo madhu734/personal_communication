@@ -2,7 +2,7 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Apun Ka Communication - Calm Dark Green & Emerald Brand Palette
+// Easy Communication - Calm Dark Green & Emerald Brand Palette
 val DeepForestBg = Color(0xFF0B1410)
 val ElevatedPineSurface = Color(0xFF13221B)
 val ElevatedPineVariant = Color(0xFF1A2E25)

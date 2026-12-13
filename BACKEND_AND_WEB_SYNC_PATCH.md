@@ -1,4 +1,4 @@
-# Apun Ka Communication — Separate Backend Migration & Web Tick Sync Patch
+# Easy Communication — Separate Backend Migration & Web Tick Sync Patch
 
 This document provides the isolated backend migration (`PocketBase/Go`) and web (`web/src.js`, `web/style.css`) updates required so that **Web (`chat.tmadhu.me`) and Android (`me.tmadhu.mandychat`) share the exact same message tick behavior**:
 - **`✓` (gray)**: Saved on the server (`POST /api/app/messages` succeeded).

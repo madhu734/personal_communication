@@ -70,7 +70,7 @@
 
         <!-- FCM Service for incoming_call and new_message -->
         <service
-            android:name=".call.ApunKaMessagingService"
+            android:name=".call.EasyCommunicationMessagingService"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />

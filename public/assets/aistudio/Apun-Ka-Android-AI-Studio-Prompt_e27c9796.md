@@ -1,6 +1,6 @@
-# Build Apun Ka Communication for Android
+# Build Easy Communication for Android
 
-Build a native Android client named **Apun Ka Communication** for the service I already host. Work in Android Build mode. Generate a single-activity, single-module Kotlin and Jetpack Compose project with Material 3, Gradle Kotlin DSL, and separate packages for the network client, session storage, repositories, screens and the call controller. The existing PocketBase/Go backend is the source of truth for accounts, messages, requests, profiles and call state. Use Firebase for FCM delivery and LiveKit for call media.
+Build a native Android client named **Easy Communication** for the service I already host. Work in Android Build mode. Generate a single-activity, single-module Kotlin and Jetpack Compose project with Material 3, Gradle Kotlin DSL, and separate packages for the network client, session storage, repositories, screens and the call controller. The existing PocketBase/Go backend is the source of truth for accounts, messages, requests, profiles and call state. Use Firebase for FCM delivery and LiveKit for call media.
 
 Read the attached **Apun-Ka-Backend-Context.md**. Use the GitHub repository as reference. At revision `fd663e2d2bce506e322d89fe4c1d9a6d2bec0463`, inspect `schema.go`, `requests.go`, `accounts.go`, `messages.go`, `calls.go`, `push.go` and `web/src.js`. The implemented source takes precedence if an older markdown brief differs. Keep the Android project independent of the production repository's `main` branch, which auto-deploys to Coolify. [Source repository](https://github.com/madhu734/apun-ka-communication) · [Pinned revision](https://github.com/madhu734/apun-ka-communication/tree/fd663e2d2bce506e322d89fe4c1d9a6d2bec0463)
 

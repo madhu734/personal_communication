@@ -23,6 +23,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Apun Ka Communication"
+rootProject.name = "Easy Communication"
 
 include(":app")

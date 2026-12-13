@@ -1,5 +1,5 @@
 {
-  "name": "Apun Ka Communication",
+  "name": "Easy Communication",
   "description": "Private 1-to-1 messaging, protected media sharing, and WhatsApp-style audio/video calling powered by PocketBase and LiveKit.",
   "requestFramePermissions": [
     "camera",
