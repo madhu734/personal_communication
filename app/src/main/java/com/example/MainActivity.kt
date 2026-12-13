@@ -74,6 +74,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.call.SystemNotificationAndFcmManager
 import com.example.model.CallKind
 import com.example.model.CallPhase
@@ -220,6 +221,19 @@ fun ApunKaRootContent(
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isExpandedScreen = maxWidth >= 720.dp
+        val visibleChat = when {
+            uiState.currentUser == null || uiState.isBiometricLockedNow || callState.isInPipMode -> null
+            callState.showInCallChatSheet -> callState.conversationId
+            callState.phase != CallPhase.IDLE && !callState.isMinimizedInApp -> null
+            !isExpandedScreen -> uiState.selectedConversationId
+            uiState.activeTab == TopLevelTab.CHATS -> uiState.selectedConversationId ?: uiState.chats.firstOrNull()?.id
+            else -> null
+        }
+        val context = LocalContext.current
+        LifecycleResumeEffect(visibleChat) {
+            SystemNotificationAndFcmManager.setVisibleChat(context, visibleChat)
+            onPauseOrDispose { SystemNotificationAndFcmManager.setVisibleChat(context, null) }
+        }
 
         if (uiState.currentUser == null) {
             Column(modifier = Modifier.fillMaxSize()) {

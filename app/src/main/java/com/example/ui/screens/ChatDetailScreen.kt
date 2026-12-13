@@ -194,16 +194,80 @@ fun ChatDetailScreen(
         else if (wasAtEnd || ownNewMessage) listState.animateScrollToItem(lastIndex)
     }
 
+    var pickedUri by rememberSaveable(conversationId) { mutableStateOf<String?>(null) }
+    var once by rememberSaveable(conversationId) { mutableStateOf(false) }
+    var forwardId by rememberSaveable(conversationId) { mutableStateOf<String?>(null) }
+    var savingId by rememberSaveable(conversationId) { mutableStateOf<String?>(null) }
+    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val message = messages.firstOrNull { it.id == savingId && !it.isDeleted && !it.viewOnce }
+        savingId = null
+        if (message != null && result.resultCode == android.app.Activity.RESULT_OK) {
+            result.data?.data?.let { viewModel.saveMedia(message, it) }
+        }
+    }
+    messages.firstOrNull { it.id == forwardId && !it.isDeleted && !it.viewOnce }?.let { original ->
+        val nonce = rememberSaveable(original.id) { java.util.UUID.randomUUID().toString() }
+        val destinations = uiState.chats.filterNot { it.id == conversationId }
+        AlertDialog(
+            onDismissRequest = { forwardId = null },
+            title = { Text("Forward to") },
+            text = {
+                if (destinations.isEmpty()) Text("Start another chat to forward this attachment.")
+                else LazyColumn {
+                    items(destinations, key = { it.id }) { destination ->
+                        TextButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                forwardId = null
+                                viewModel.forwardMedia(original, destination, nonce)
+                            }
+                        ) { Text(destination.peer.name) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { forwardId = null }) { Text("Cancel") } }
+        )
+    }
+    pickedUri?.let { value ->
+        val uri = Uri.parse(value)
+        val video = remember(uri) { context.contentResolver.getType(uri)?.startsWith("video/") == true }
+        AlertDialog(
+            onDismissRequest = { pickedUri = null },
+            title = { Text("Send to ${chat.peer.name}") },
+            text = {
+                Column {
+                    if (video) Text("Selected video")
+                    else AsyncImage(model = uri, contentDescription = "Selected photo",
+                        modifier = Modifier.fillMaxWidth().height(160.dp), contentScale = ContentScale.Fit)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().toggleable(once, role = Role.Checkbox) { once = it }
+                    ) {
+                        Checkbox(checked = once, onCheckedChange = null)
+                        Text("View once", modifier = Modifier.padding(12.dp))
+                    }
+                    if (once) {
+                        Text("They can open it once. Android blocks screenshots. Browsers cannot block screen capture.")
+                        if (composerText.isNotBlank()) Text("Your caption will stay in the composer.")
+                    } else if (composerText.isNotBlank()) Text(composerText, maxLines = 3)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pickedUri = null }) { Text("Cancel") } },
+            confirmButton = {
+                Button(onClick = {
+                    pickedUri = null
+                    viewModel.sendMediaAttachment(conversationId, uri, composerText, once)
+                    if (!once) composerText = ""
+                }) { Text(if (once) "Send once" else "Send") }
+            }
+        )
+    }
     val mediaPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            viewModel.sendMediaAttachment(
-                conversationId = conversationId,
-                uri = uri,
-                caption = composerText
-            )
-            composerText = ""
+            pickedUri = uri.toString()
+            once = false
         }
     }
 
@@ -259,6 +323,23 @@ fun ChatDetailScreen(
                 onEdit = {
                     viewModel.setEditingMessage(activeActionTarget)
                     selectedMessageKeyForActions = null
+                },
+                onSave = {
+                    selectedMessageKeyForActions = null
+                    savingId = activeActionTarget.id
+                    val name = activeActionTarget.attachment
+                    val mime = android.webkit.MimeTypeMap.getSingleton()
+                        .getMimeTypeFromExtension(name.substringAfterLast('.').lowercase())
+                    val intent = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                        type = mime ?: if (activeActionTarget.kind == MessageKind.VIDEO) "video/*" else "image/*"
+                        putExtra(android.content.Intent.EXTRA_TITLE, name)
+                    }
+                    saveLauncher.launch(intent)
+                },
+                onForward = {
+                    selectedMessageKeyForActions = null
+                    forwardId = activeActionTarget.id
                 },
                 onDeleteForMe = {
                     viewModel.deleteMessageForMe(activeActionTarget)
@@ -924,10 +1005,22 @@ private fun MessageBubbleItem(
                     }
 
                     if (message.kind == MessageKind.IMAGE || message.kind == MessageKind.VIDEO) {
-                        ProtectedMessageMediaPreview(
-                            apiClient = apiClient,
-                            message = message
-                        )
+                        if (message.viewOnce) {
+                            var viewing by remember(message.id) { mutableStateOf(false) }
+                            if (viewing) OnceViewer(message, apiClient) { viewing = false }
+                            val label = if (message.kind == MessageKind.IMAGE) "photo" else "video"
+                            val opened = message.openedAt.isNotBlank()
+                            if (opened || isOwnMessage) {
+                                Text(if (opened) "Opened" else "View once $label", color = textColor)
+                            } else {
+                                OutlinedButton(onClick = { viewing = true }) { Text("Open once · $label") }
+                            }
+                        } else {
+                            ProtectedMessageMediaPreview(apiClient, message, onLongPressOrAction)
+                        }
+                        if (!message.id.startsWith("local_")) {
+                            TextButton(onClick = onLongPressOrAction) { Text("Media options") }
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                     }
 
@@ -1052,13 +1145,18 @@ private fun MessageBubbleItem(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun ProtectedMessageMediaPreview(
     apiClient: PocketBaseApiClient,
-    message: ChatMessage
+    message: ChatMessage,
+    onActions: () -> Unit
 ) {
     var viewerOpen by remember(message.id, message.attachment) { mutableStateOf(false) }
     if (viewerOpen) {
-        AttachmentViewer(message, apiClient, onDismiss = { viewerOpen = false })
+        AttachmentViewer(message, apiClient, onDismiss = { viewerOpen = false }, onActions = {
+            viewerOpen = false
+            onActions()
+        })
     }
     var mediaUrl by remember(message.id, message.attachment, message.localAttachmentUri) {
         mutableStateOf("")
@@ -1085,12 +1183,12 @@ private fun ProtectedMessageMediaPreview(
     }
 
     Surface(
-        onClick = { viewerOpen = true },
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f),
         modifier = Modifier
             .fillMaxWidth()
             .height(170.dp)
+            .combinedClickable(onClick = { viewerOpen = true }, onLongClick = onActions)
     ) {
         if (mediaUrl.isNotBlank() && message.kind == MessageKind.IMAGE) {
             AsyncImage(
@@ -1133,7 +1231,9 @@ internal fun MessageActionAndReactionSheet(
     onReply: () -> Unit,
     onEdit: () -> Unit,
     onDeleteForMe: () -> Unit,
-    onDeleteForEveryone: () -> Unit
+    onDeleteForEveryone: () -> Unit,
+    onSave: () -> Unit = {},
+    onForward: () -> Unit = {}
 ) {
     val isSaved = message.id.isNotBlank() && !message.id.startsWith("local_")
     val canDeleteForEveryone = isSaved && isOwnMessage && !message.isDeleted
@@ -1194,6 +1294,14 @@ internal fun MessageActionAndReactionSheet(
                         Text("Edit Message")
                     }
                 }
+            }
+        }
+
+        if (isSaved && !message.viewOnce && !message.isDeleted && message.attachment.isNotBlank() &&
+            (message.kind == MessageKind.IMAGE || message.kind == MessageKind.VIDEO)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = onSave, modifier = Modifier.weight(1f)) { Text("Save") }
+                OutlinedButton(onClick = onForward, modifier = Modifier.weight(1f)) { Text("Forward") }
             }
         }
 

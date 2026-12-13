@@ -71,13 +71,15 @@ data class ChatMessage(
     val updated: String = created,
     val deletedAt: String = "",
     val deliveryState: MessageDeliveryState = MessageDeliveryState.SENT,
-    val localAttachmentUri: String = ""
+    val localAttachmentUri: String = "",
+    val viewOnce: Boolean = false,
+    val openedAt: String = ""
 ) {
     val isDeleted: Boolean
         get() = deletedAt.isNotBlank()
 
     val isEdited: Boolean
-        get() = !isDeleted && updated.isNotBlank() && created.isNotBlank() && updated != created &&
+        get() = !viewOnce && !isDeleted && updated.isNotBlank() && created.isNotBlank() && updated != created &&
             parsePocketBaseInstantMillis(updated) - parsePocketBaseInstantMillis(created) > 1500L
 
     fun normalizedForDeletedState(): ChatMessage =

@@ -1785,18 +1785,70 @@ class AppViewModel internal constructor(
         )
     }
 
+    fun forwardMedia(message: ChatMessage, destination: ChatSummary, nonce: String) {
+        if (message.viewOnce || message.isDeleted || message.attachment.isBlank()) return
+        val user = _uiState.value.currentUser ?: return
+        viewModelScope.launch {
+            try {
+                apiClient.forwardMedia(message.id, destination.id, nonce)
+                if (_uiState.value.currentUser?.id != user.id) return@launch
+                refreshAllAuthenticatedData()
+                _uiState.update { it.copy(bannerMessage = "Forwarded to ${destination.peer.name}") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_uiState.value.currentUser?.id == user.id) handleApiFailure(e, "Could not forward this attachment.")
+            }
+        }
+    }
+
+    fun saveMedia(message: ChatMessage, destination: Uri) {
+        if (message.viewOnce || message.isDeleted || message.attachment.isBlank()) return
+        val app = getApplication<Application>()
+        val account = _uiState.value.currentUser?.id ?: return
+        viewModelScope.launch {
+            try {
+                val file = apiClient.downloadProtectedFileToCache("messages", message.id, message.attachment, app.cacheDir)
+                    ?: error("Attachment unavailable")
+                if (_uiState.value.currentUser?.id != account || message.conversation in removedConversations) return@launch
+                withContext(Dispatchers.IO) {
+                    val output = app.contentResolver.openOutputStream(destination) ?: error("Cannot open destination")
+                    output.use { file.inputStream().use { input -> input.copyTo(it) } }
+                }
+                _uiState.update { it.copy(bannerMessage = "Attachment saved") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { it.copy(errorMessage = "Could not save this attachment.") }
+            }
+        }
+    }
+
     fun sendMediaAttachment(
         conversationId: String,
         uri: Uri,
-        caption: String = ""
+        caption: String = "",
+        viewOnce: Boolean = false
     ) {
+        val account = _uiState.value.currentUser?.id ?: return
+        val replyId = _uiState.value.replyTargetMessage?.takeIf { it.conversation == conversationId }?.id.orEmpty()
         viewModelScope.launch {
-            val copied = copyUriToTempFile(uri, "msg_attachment")
+            val copied = try {
+                copyUriToTempFile(uri, "msg_attachment")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             if (copied == null) {
                 _uiState.update { it.copy(errorMessage = "Unable to read selected attachment.") }
                 return@launch
             }
             val (file, mime) = copied
+            if (_uiState.value.currentUser?.id != account || conversationId in removedConversations) {
+                file.delete()
+                return@launch
+            }
             if (file.length() > 50L * 1024L * 1024L) {
                 file.delete()
                 _uiState.update { it.copy(errorMessage = "Attachment exceeds 50 MiB limit.") }
@@ -1809,9 +1861,10 @@ class AppViewModel internal constructor(
             }
             enqueueAndSendMessage(
                 conversationId = conversationId,
-                text = caption.trim(),
+                text = if (viewOnce) "" else caption.trim(),
                 kind = kind,
-                replyToId = _uiState.value.replyTargetMessage?.id.orEmpty(),
+                viewOnce = viewOnce,
+                replyToId = replyId,
                 inCall = false,
                 attachmentFile = file,
                 attachmentMimeType = mime,
@@ -1855,6 +1908,7 @@ class AppViewModel internal constructor(
             existingClientMessageId = message.clientMessageId,
             attachmentFile = filePair?.first,
             attachmentMimeType = filePair?.second ?: "application/octet-stream",
+            viewOnce = message.viewOnce,
             localUriString = message.localAttachmentUri
         )
     }
@@ -1868,6 +1922,7 @@ class AppViewModel internal constructor(
         existingClientMessageId: String? = null,
         attachmentFile: File? = null,
         attachmentMimeType: String = "application/octet-stream",
+        viewOnce: Boolean = false,
         localUriString: String = ""
     ) {
         val ownUser = _uiState.value.currentUser ?: return
@@ -1889,6 +1944,7 @@ class AppViewModel internal constructor(
             created = nowIso,
             updated = nowIso,
             deliveryState = MessageDeliveryState.SENDING,
+            viewOnce = viewOnce,
             localAttachmentUri = localUriString.ifBlank { attachmentFile?.absolutePath.orEmpty() }
         )
 
@@ -1899,6 +1955,7 @@ class AppViewModel internal constructor(
             _uiState.update { it.copy(errorMessage = "Could not save the message for retry.") }
             return
         }
+        if (attachmentFile != null && attachmentFile != pending.attachment) attachmentFile.delete()
         pending.attachment?.let { pendingRetryAttachments[clientMsgId] = it to pending.mime }
 
         val currentMsgs = _uiState.value.messagesByConversation[conversationId].orEmpty()
@@ -1920,16 +1977,16 @@ class AppViewModel internal constructor(
                     replyToId = replyToId,
                     inCall = inCall,
                     attachmentFile = pending.attachment,
+                    viewOnce = viewOnce,
                     attachmentMimeType = pending.mime
                 )
                 pendingMessageStore.remove(ownUser.id, clientMsgId)
                 pendingRetryAttachments.remove(clientMsgId)
-                if (attachmentFile != null && attachmentFile != pending.attachment) attachmentFile.delete()
                 replaceMessageByClientId(
                     conversationId = conversationId,
                     clientMessageId = clientMsgId,
                     replacement = serverSaved.copy(
-                        localAttachmentUri = optimistic.localAttachmentUri,
+                        localAttachmentUri = if (viewOnce) "" else optimistic.localAttachmentUri,
                         deliveryState = MessageDeliveryState.SENT
                     )
                 )

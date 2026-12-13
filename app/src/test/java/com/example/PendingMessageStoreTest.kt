@@ -26,11 +26,12 @@ class PendingMessageStoreTest {
         source.writeText("test attachment")
         val message = ChatMessage(
             id = "local_$id", conversation = "chat", sender = "user-one", text = "photo",
-            clientMessageId = id, kind = MessageKind.IMAGE, created = "2026-01-01T00:00:00Z"
+            clientMessageId = id, kind = MessageKind.IMAGE, viewOnce = true, created = "2026-01-01T00:00:00Z"
         )
         PendingMessageStore(context).save("user-one", message, source, "image/jpeg")
         source.delete()
         val restored = PendingMessageStore(context).list("user-one").single { it.message.clientMessageId == id }
+        assertTrue(restored.message.viewOnce)
         assertEquals("test attachment", restored.attachment?.readText())
         assertTrue(PendingMessageStore(context).list("user-two").none { it.message.clientMessageId == id })
         PendingMessageStore(context).remove("user-one", id)

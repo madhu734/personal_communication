@@ -94,7 +94,16 @@ object SystemNotificationAndFcmManager {
     )
 
     private val conversationHistoryMap = ConcurrentHashMap<String, MutableList<CachedNotificationMessage>>()
-    private val deduplicatedMessageEvents = ConcurrentHashMap.newKeySet<String>()
+    private val deduplicatedMessageEvents = LinkedHashSet<String>()
+    @Volatile private var visibleChat: String? = null
+
+    @Synchronized
+    fun setVisibleChat(context: Context, id: String?) {
+        visibleChat = id
+        if (id != null) cancelConversationNotification(context, id)
+    }
+
+    internal fun isChatVisible(id: String) = id == visibleChat
 
     @Volatile
     var activeCallCoordinator: CallCoordinator? = null
@@ -274,6 +283,7 @@ object SystemNotificationAndFcmManager {
      * 2. Mute button launching `MutePickerDialogActivity` (`১ ঘণ্টা, ২ ঘণ্টা, ৮ ঘণ্টা, ১ দিন, সবসময়`)
      * 3. Optional Retry button if a previous inline reply failed over the network (preserving `client_message_id`).
      */
+    @Synchronized
     fun showConversationMessageNotification(
         context: Context,
         conversationId: String,
@@ -284,10 +294,11 @@ object SystemNotificationAndFcmManager {
         failedReplyText: String? = null,
         failedClientMessageId: String? = null
     ) {
-        if (conversationId.isBlank()) return
-        val dedupKey = "$conversationId:$messageId:$messageText:${failedClientMessageId.orEmpty()}"
+        if (conversationId.isBlank() || isChatVisible(conversationId)) return
+        val dedupKey = "$conversationId:$messageId"
         if (messageId.isNotBlank() && failedClientMessageId == null) {
             if (!deduplicatedMessageEvents.add(dedupKey)) return
+            if (deduplicatedMessageEvents.size > 512) deduplicatedMessageEvents.remove(deduplicatedMessageEvents.first())
         }
 
         val sessionStore = SessionAndMuteStore(context)
@@ -462,7 +473,9 @@ object SystemNotificationAndFcmManager {
         }
     }
 
+    @Synchronized
     fun cancelAllNotifications(context: Context) {
+        visibleChat = null
         conversationHistoryMap.clear()
         deduplicatedMessageEvents.clear()
         try {
@@ -578,7 +591,11 @@ class ApunKaMessagingService : FirebaseMessagingService() {
             if (latestPeerMsg != null) {
                 // Acknowledge that the message was genuinely synced to this device (`✓✓` gray Delivered)
                 api.markConversationDelivered(conversationId, latestPeerMsg.id)
-                if (showNotification) {
+                if (showNotification && !SystemNotificationAndFcmManager.isChatVisible(conversationId)) {
+                    val member = api.fetchConversationMembers(conversationId).firstOrNull { it.user == ownUser.id } ?: return
+                    if (WatermarkCursorUtils.isMessageAtOrBeforeWatermark(
+                            latestPeerMsg.created, latestPeerMsg.id, member.readThrough, member.readId
+                        )) return
                     val inbox = try {
                         api.fetchInbox()
                     } catch (_: Exception) {
@@ -601,14 +618,6 @@ class ApunKaMessagingService : FirebaseMessagingService() {
                         messageId = latestPeerMsg.id
                     )
                 }
-            } else if (showNotification) {
-                SystemNotificationAndFcmManager.showConversationMessageNotification(
-                    context = applicationContext,
-                    conversationId = conversationId,
-                    peerName = "New Message",
-                    senderName = "Contact",
-                    messageText = "Tap to view conversation"
-                )
             }
         } catch (_: Exception) {
         }

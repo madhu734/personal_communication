@@ -16,6 +16,7 @@ import com.example.model.PeerSummary
 import com.example.model.UserRecord
 import com.example.storage.SessionAndMuteStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -629,7 +630,8 @@ class PocketBaseApiClient(
         replyToId: String = "",
         inCall: Boolean = false,
         attachmentFile: File? = null,
-        attachmentMimeType: String = "application/octet-stream"
+        attachmentMimeType: String = "application/octet-stream",
+        viewOnce: Boolean = false
     ): ChatMessage = withContext(Dispatchers.IO) {
         val requestBody = if (attachmentFile != null && kind != MessageKind.TEXT) {
             MultipartBody.Builder()
@@ -658,7 +660,8 @@ class PocketBaseApiClient(
                 if (inCall) put("in_call", true)
             }.toString().toRequestBody(JSON_MEDIA)
         }
-        val req = authenticatedBuilder("/api/app/messages")
+        val path = if (viewOnce) "/api/app/messages/view-once" else "/api/app/messages"
+        val req = authenticatedBuilder(path)
             .post(requestBody)
             .build()
         parseChatMessage(executeJson(req, isAuthCheck = false))
@@ -672,6 +675,30 @@ class PocketBaseApiClient(
                 .build()
             parseChatMessage(executeJson(req, isAuthCheck = false))
         }
+
+    suspend fun forwardMedia(messageId: String, destination: String, clientId: String) = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("conversation", destination).put("client_message_id", clientId)
+        val request = authenticatedBuilder("/api/app/messages/$messageId/forward")
+            .post(payload.toString().toRequestBody(JSON_MEDIA)).build()
+        parseChatMessage(executeJson(request, isAuthCheck = false))
+    }
+
+    suspend fun openOnce(messageId: String, target: java.io.RandomAccessFile) = withContext(Dispatchers.IO) {
+        val request = authenticatedBuilder("/api/app/messages/$messageId/open")
+            .post(ByteArray(0).toRequestBody()).build()
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw parseApiError(response.code, response.body?.string().orEmpty(), false)
+            val input = response.body?.byteStream() ?: error("Missing media")
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                target.write(buffer, 0, count)
+            }
+            target.seek(0)
+        }
+    }
 
     suspend fun deleteConversation(id: String, forBoth: Boolean) = withContext(Dispatchers.IO) {
         val scope = if (forBoth) "everyone" else "me"
@@ -1000,6 +1027,8 @@ class PocketBaseApiClient(
             kind = MessageKind.fromWire(obj.optNonNullString("kind").ifBlank { "text" }),
             attachment = obj.optNonNullString("attachment"),
             attachmentBytes = obj.optLong("attachment_bytes", 0L),
+            viewOnce = obj.optBoolean("view_once", false),
+            openedAt = obj.optNonNullString("opened_at"),
             replyTo = obj.optNonNullString("reply_to"),
             inCall = obj.optBoolean("in_call", false),
             created = obj.optNonNullString("created"),

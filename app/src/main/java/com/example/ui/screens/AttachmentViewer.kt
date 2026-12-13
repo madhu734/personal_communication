@@ -30,7 +30,7 @@ import com.example.network.PocketBaseApiClient
 import java.io.File
 
 @Composable
-internal fun AttachmentViewer(message: ChatMessage, api: PocketBaseApiClient, onDismiss: () -> Unit) {
+internal fun AttachmentViewer(message: ChatMessage, api: PocketBaseApiClient, onDismiss: () -> Unit, onActions: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var source by remember(attempt) { mutableStateOf("") }
     var failed by remember(attempt) { mutableStateOf(false) }
@@ -81,6 +81,9 @@ internal fun AttachmentViewer(message: ChatMessage, api: PocketBaseApiClient, on
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-        dismissButton = { if (failed) TextButton(onClick = { attempt++ }) { Text("Retry") } }
+        dismissButton = {
+            if (failed) TextButton(onClick = { attempt++ }) { Text("Retry") }
+            else if (!message.id.startsWith("local_")) TextButton(onClick = onActions) { Text("Media options") }
+        }
     )
 }

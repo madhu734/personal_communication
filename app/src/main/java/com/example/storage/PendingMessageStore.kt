@@ -30,6 +30,7 @@ class PendingMessageStore(context: Context) {
             put("kind", message.kind.wireName)
             put("reply", message.replyTo)
             put("inCall", message.inCall)
+            put("viewOnce", message.viewOnce)
             put("created", message.created)
             put("attachment", attachment?.absolutePath.orEmpty())
             put("mime", mime)
@@ -65,6 +66,7 @@ class PendingMessageStore(context: Context) {
                 attachmentBytes = file?.length() ?: 0,
                 replyTo = o.optString("reply"),
                 inCall = o.optBoolean("inCall"),
+                viewOnce = o.optBoolean("viewOnce"),
                 created = o.getString("created"),
                 deliveryState = MessageDeliveryState.FAILED,
                 localAttachmentUri = file?.absolutePath.orEmpty()
