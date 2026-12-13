@@ -335,7 +335,12 @@ fun ChatDetailScreen(
                         type = mime ?: if (activeActionTarget.kind == MessageKind.VIDEO) "video/*" else "image/*"
                         putExtra(android.content.Intent.EXTRA_TITLE, name)
                     }
-                    saveLauncher.launch(intent)
+                    try {
+                        saveLauncher.launch(intent)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        savingId = null
+                        android.widget.Toast.makeText(context, "No file picker available.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 },
                 onForward = {
                     selectedMessageKeyForActions = null
@@ -1245,7 +1250,7 @@ internal fun MessageActionAndReactionSheet(
             .testTag("message_action_menu"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (isSaved && !message.isDeleted) {
+        if (isSaved && !message.isDeleted && !message.viewOnce) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

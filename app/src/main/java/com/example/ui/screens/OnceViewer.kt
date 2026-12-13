@@ -85,14 +85,12 @@ internal fun OnceViewer(message: ChatMessage, api: PocketBaseApiClient, onDismis
                     else -> {
                         var bitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
                         LaunchedEffect(file) {
-                            bitmap = withContext(Dispatchers.IO) {
-                                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                BitmapFactory.decodeFileDescriptor(file.fd, null, options)
-                                options.inJustDecodeBounds = false
-                                while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 2560) {
-                                    options.inSampleSize *= 2
-                                }
-                                BitmapFactory.decodeFileDescriptor(file.fd, null, options)
+                            bitmap = try {
+                                withContext(Dispatchers.IO) { decodeOncePhoto(file) }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
                             }
                             if (bitmap == null) failed = true
                         }
@@ -103,6 +101,19 @@ internal fun OnceViewer(message: ChatMessage, api: PocketBaseApiClient, onDismis
             Text("View once  ·  Closing removes this media", color = Color.White)
         }
     }
+}
+
+internal fun decodeOncePhoto(file: RandomAccessFile): android.graphics.Bitmap? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFileDescriptor(file.fd, null, options)
+    if (options.outWidth <= 0 || options.outHeight <= 0) return null
+    options.inJustDecodeBounds = false
+    options.inSampleSize = 1
+    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 2560) {
+        options.inSampleSize *= 2
+    }
+    file.seek(0)
+    return BitmapFactory.decodeFileDescriptor(file.fd, null, options)
 }
 
 @Composable

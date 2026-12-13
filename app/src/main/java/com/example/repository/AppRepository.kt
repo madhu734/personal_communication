@@ -1955,7 +1955,7 @@ class AppViewModel internal constructor(
             _uiState.update { it.copy(errorMessage = "Could not save the message for retry.") }
             return
         }
-        if (attachmentFile != null && attachmentFile != pending.attachment) attachmentFile.delete()
+        if (viewOnce && attachmentFile != null && attachmentFile != pending.attachment) attachmentFile.delete()
         pending.attachment?.let { pendingRetryAttachments[clientMsgId] = it to pending.mime }
 
         val currentMsgs = _uiState.value.messagesByConversation[conversationId].orEmpty()
@@ -1982,6 +1982,7 @@ class AppViewModel internal constructor(
                 )
                 pendingMessageStore.remove(ownUser.id, clientMsgId)
                 pendingRetryAttachments.remove(clientMsgId)
+                if (!viewOnce && attachmentFile != null && attachmentFile != pending.attachment) attachmentFile.delete()
                 replaceMessageByClientId(
                     conversationId = conversationId,
                     clientMessageId = clientMsgId,
@@ -2613,12 +2614,25 @@ class AppViewModel internal constructor(
                 }
             }
             val tempFile = File.createTempFile(prefix, ext, getApplication<Application>().cacheDir)
-            resolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(tempFile).use { output ->
-                    input.copyTo(output)
+            try {
+                val source = resolver.openInputStream(uri) ?: error("Cannot open attachment")
+                source.use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var total = 0L
+                        while (total <= 50L * 1024 * 1024) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            total += count
+                        }
+                    }
                 }
-            } ?: return@withContext null
-            tempFile to mime
+                tempFile to mime
+            } catch (e: Exception) {
+                tempFile.delete()
+                throw e
+            }
         }
 
     private data class Quadruple<A, B, C, D>(
