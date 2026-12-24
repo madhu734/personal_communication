@@ -1,7 +1,7 @@
 name: Verify signed Android release
 on:
   push:
-    branches: [main, release-check-1225]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,6 +9,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 28
+    outputs:
+      version: ${{ steps.release.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -37,6 +39,7 @@ jobs:
           if [ ! -e .env.example ]; then touch .env.example; fi
           keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 365 -dname 'CN=Android Debug'
       - name: Build and verify release
+        id: release
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -45,15 +48,20 @@ jobs:
           set -euo pipefail
           mkdir dist
           gradle :app:assembleRelease --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
-          cp app/build/outputs/apk/release/app-release.apk dist/Easy-Communication-latest.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/Easy-Communication-universal.apk
           gradle :app:assembleRelease -PphoneArm64 --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
-          cp app/build/outputs/apk/release/app-release.apk dist/Easy-Communication-arm64.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/Easy-Communication-latest.apk
           tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/aapt" dump badging dist/Easy-Communication-latest.apk | grep -Fx "native-code: 'arm64-v8a'"
+          "$tools/aapt" dump badging dist/Easy-Communication-universal.apk | grep -E "^native-code:.*'arm64-v8a'.*'x86_64'"
           for apk in dist/*.apk; do
-            "$tools/apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256 digest'
+            "$tools/apksigner" verify --print-certs "$apk" | grep -Fx 'Signer #1 certificate SHA-256 digest: 234822a18e80d77bd40cba779b511633386d067efbd29a768e24fd679b533da9'
             "$tools/aapt" dump badging "$apk" | grep -E '^package:|^native-code:|^launchable-activity:'
             stat -c '%n %s' "$apk"
           done
+          version=$("$tools/aapt" dump badging dist/Easy-Communication-latest.apk | sed -n "s/^package: .*versionName='\\([^']*\\)'.*/\\1/p")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           (cd dist && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
@@ -64,10 +72,42 @@ jobs:
       - name: Run regression tests
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/upload.jks
-        run: gradle :app:testDebugUnitTest --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+        run: |
+          set -euo pipefail
+          tests() { gradle :app:testDebugUnitTest --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"; }
+          if ! tests 2>&1 | tee "$RUNNER_TEMP/test.log"; then
+            grep -q '429.*Too Many Requests' "$RUNNER_TEMP/test.log" || exit 1
+            sleep 25
+            tests
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: test-results
           path: app/build/test-results/testDebugUnitTest/*.xml
           if-no-files-found: ignore
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-build
+      - name: Publish a new version once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          tag="v${{ needs.build.outputs.version }}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "This version has already been released."
+            exit 0
+          fi
+          [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" == "$GITHUB_SHA" ]] || exit 0
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Easy Communication $tag" --generate-notes --latest *.apk
