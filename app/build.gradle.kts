@@ -14,9 +14,12 @@ android {
   defaultConfig {
     applicationId = "me.tmadhu.mandychat"
     minSdk = 26
+    if (providers.gradleProperty("phoneArm64").isPresent) {
+      ndk { abiFilters += "arm64-v8a" }
+    }
     targetSdk = 36
-    versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt()?.plus(1000) ?: 1
-    versionName = System.getenv("GITHUB_RUN_NUMBER")?.let { "1.0.$it" } ?: "1.0.0"
+    versionCode = 1100
+    versionName = "1.1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -41,8 +44,9 @@ android {
 
   buildTypes {
     release {
-      isCrunchPngs = false
-      isMinifyEnabled = false
+      isCrunchPngs = true
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.

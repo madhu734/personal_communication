@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# The native WebRTC bridge resolves Java callbacks by name.
+-keep class livekit.org.webrtc.** { *; }
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
