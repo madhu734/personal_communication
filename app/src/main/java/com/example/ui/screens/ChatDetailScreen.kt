@@ -750,7 +750,7 @@ fun ChatDetailScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.AttachFile,
-                            contentDescription = "Attach photo or video",
+                            contentDescription = "Attach photo or video (up to 500 MiB)",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }

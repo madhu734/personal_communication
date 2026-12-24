@@ -70,8 +70,25 @@ class PocketBaseApiClient(
     @Volatile
     private var cachedFileTokenExpiresAtMs: Long = 0L
 
+    // Use the same account and JSON API as the website. Keep uploads, media
+    // and the separate SSE client on the direct, unbuffered route. Never
+    // redirect a custom development server's credentials to production.
     val baseUrl: String
-        get() = sessionStore.baseUrl
+        get() = when (val origin = sessionStore.baseUrl) {
+            SessionAndMuteStore.DEFAULT_BASE_URL -> SessionAndMuteStore.DEFAULT_WEB_URL
+            else -> origin
+        }
+
+    private val uploadClient by lazy {
+        httpClient.newBuilder()
+            .writeTimeout(2, TimeUnit.MINUTES)
+            .readTimeout(2, TimeUnit.MINUTES)
+            .build()
+    }
+
+    private fun checkUpload(file: File) {
+        if (file.length() > MAX_UPLOAD_BYTES) throw ApiException(413, UPLOAD_SIZE_ERROR)
+    }
 
     // ---------------- Health & Session ----------------
 
@@ -264,6 +281,7 @@ class PocketBaseApiClient(
         clearAvatar: Boolean = false
     ): UserRecord = withContext(Dispatchers.IO) {
         val body = if (avatarFile != null) {
+            checkUpload(avatarFile)
             MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .apply {
@@ -281,7 +299,7 @@ class PocketBaseApiClient(
                 if (clearAvatar) put("avatar", "")
             }.toString().toRequestBody(JSON_MEDIA)
         }
-        val req = authenticatedBuilder("/api/collections/users/records/$userId")
+        val req = authenticatedBuilder("${if (avatarFile != null) sessionStore.baseUrl else baseUrl}/api/collections/users/records/$userId")
             .patch(body)
             .build()
         val updated = parseUserRecord(executeJson(req, isAuthCheck = false))
@@ -349,7 +367,7 @@ class PocketBaseApiClient(
             ""
         }
         val encodedFile = URLEncoder.encode(filename, "UTF-8").replace("+", "%20")
-        val sb = StringBuilder("$baseUrl/api/files/$collection/$recordId/$encodedFile")
+        val sb = StringBuilder("${sessionStore.baseUrl}/api/files/$collection/$recordId/$encodedFile")
         val params = mutableListOf<String>()
         if (token.isNotBlank()) params.add("token=${URLEncoder.encode(token, "UTF-8")}")
         if (!thumb.isNullOrBlank()) params.add("thumb=$thumb")
@@ -634,6 +652,7 @@ class PocketBaseApiClient(
         viewOnce: Boolean = false
     ): ChatMessage = withContext(Dispatchers.IO) {
         val requestBody = if (attachmentFile != null && kind != MessageKind.TEXT) {
+            checkUpload(attachmentFile)
             MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("conversation", conversationId)
@@ -661,7 +680,7 @@ class PocketBaseApiClient(
             }.toString().toRequestBody(JSON_MEDIA)
         }
         val path = if (viewOnce) "/api/app/messages/view-once" else "/api/app/messages"
-        val req = authenticatedBuilder(path)
+        val req = authenticatedBuilder(if (requestBody is MultipartBody) sessionStore.baseUrl + path else path)
             .post(requestBody)
             .build()
         parseChatMessage(executeJson(req, isAuthCheck = false))
@@ -684,7 +703,7 @@ class PocketBaseApiClient(
     }
 
     suspend fun openOnce(messageId: String, target: java.io.RandomAccessFile) = withContext(Dispatchers.IO) {
-        val request = authenticatedBuilder("/api/app/messages/$messageId/open")
+        val request = authenticatedBuilder("${sessionStore.baseUrl}/api/app/messages/$messageId/open")
             .post(ByteArray(0).toRequestBody()).build()
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw parseApiError(response.code, response.body?.string().orEmpty(), false)
@@ -944,7 +963,8 @@ class PocketBaseApiClient(
     }
 
     private fun executeJson(request: Request, isAuthCheck: Boolean): JSONObject {
-        httpClient.newCall(request).execute().use { resp ->
+        val client = if (request.body is MultipartBody) uploadClient else httpClient
+        client.newCall(request).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 throw parseApiError(resp.code, raw, isAuthCheck)
@@ -987,6 +1007,8 @@ class PocketBaseApiClient(
     }
 
     companion object {
+        const val MAX_UPLOAD_BYTES = 500L * 1024 * 1024
+        const val UPLOAD_SIZE_ERROR = "Choose a file of 500 MiB or less."
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()

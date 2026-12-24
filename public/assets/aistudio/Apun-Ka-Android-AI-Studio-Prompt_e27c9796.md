@@ -6,7 +6,7 @@ Read the attached **Apun-Ka-Backend-Context.md**. Use the GitHub repository as r
 
 ## Project settings and scope
 
-- Use `https://pb.tmadhu.me` for native HTTP and PocketBase SSE. Keep the base URL configurable for local or staging tests. Use the LiveKit `wsUrl` from the server's call-token response. The existing web app at `https://chat.tmadhu.me` handles branded recovery and email-change links.
+- Use `https://pb.tmadhu.me` for media and PocketBase SSE, and `https://chat.tmadhu.me` for sign-in and JSON requests. Keep the base URL configurable for local or staging tests. Use the LiveKit `wsUrl` from the server's call-token response. The existing web app at `https://chat.tmadhu.me` handles branded recovery and email-change links.
 - Use application ID `me.tmadhu.mandychat` as the default and Firebase project `mandy-chat`. Confirm the Android registration and package ID before enabling FCM. Accept the matching Android client `google-services.json` through a documented setup step. Keep all server-side credentials outside the app, project and prompt. Keep authentication and database storage on PocketBase.
 - Choose compatible stable SDKs for Android, Compose, LiveKit Android, Core-Telecom, an HTTP/SSE client, and Firebase Messaging. Use API 26 as the minimum candidate and verify dependency support. Document actual minimum and target settings. Keep a preview/test configuration available with clearly identified fixtures. The normal app must use the real backend when configured.
 - Use the web app's branding with a calm dark green call surface, clear icons, readable type, and accessible touch targets. Support dark/light mode, screen readers, font scaling, and phone/tablet layouts. Keep call identity and actions clear in every state.

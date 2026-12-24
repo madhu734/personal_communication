@@ -7,7 +7,8 @@
 - **Firebase Project**: `mandy-chat`
 - **Minimum SDK**: API 26 (Android 8.0) — supports `NotificationCompat.CallStyle`, `PictureInPictureParams`, and `AudioFocusRequest`.
 - **Target / Compile SDK**: API 36
-- **Default Backend Origin**: `https://pb.tmadhu.me` (HTTP & PocketBase SSE)
+- **Sign-in and JSON API**: `https://chat.tmadhu.me`
+- **Uploads, file downloads and PocketBase SSE**: `https://pb.tmadhu.me` (500 MiB per upload, including view-once and profile pictures)
 - **Default Web App Origin**: `https://chat.tmadhu.me` (Password reset & email change links via Custom Tabs)
 - **Default LiveKit Media Server**: `wss://lk.tmadhu.me` (dynamically supplied by `POST /api/app/calls/{id}/token`)
 

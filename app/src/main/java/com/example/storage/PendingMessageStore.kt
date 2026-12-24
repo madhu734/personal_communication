@@ -19,7 +19,13 @@ class PendingMessageStore(context: Context) {
         val existing = prefs.getString(key, null)?.let { parse(it) }
         val attachment = existing?.attachment ?: source?.let {
             val target = File(directory, message.clientMessageId)
-            it.inputStream().use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+            // Selected media is already a private temporary file on the app's
+            // filesystem. Transfer ownership without a second large UI-thread copy.
+            if (it.name.startsWith("msg_attachment")) {
+                check(it.renameTo(target)) { "Could not queue attachment" }
+            } else {
+                it.inputStream().use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+            }
             target
         }
         val obj = JSONObject().apply {
@@ -35,7 +41,10 @@ class PendingMessageStore(context: Context) {
             put("attachment", attachment?.absolutePath.orEmpty())
             put("mime", mime)
         }
-        check(prefs.edit().putString(key, obj.toString()).commit())
+        if (!prefs.edit().putString(key, obj.toString()).commit()) {
+            if (existing == null) attachment?.delete()
+            error("Could not persist pending message")
+        }
         return Item(message, attachment, mime)
     }
 

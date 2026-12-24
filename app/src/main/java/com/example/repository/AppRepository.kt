@@ -735,14 +735,17 @@ class AppViewModel internal constructor(
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
                 val copiedAvatar = avatarUri?.let { copyUriToTempFile(it, "avatar_upload") }
-                val updatedUser = apiClient.updateProfile(
-                    userId = user.id,
-                    name = newName,
-                    avatarFile = copiedAvatar?.first,
-                    avatarMimeType = copiedAvatar?.second ?: "image/jpeg",
-                    clearAvatar = clearAvatar
-                )
-                copiedAvatar?.first?.delete()
+                val updatedUser = try {
+                    apiClient.updateProfile(
+                        userId = user.id,
+                        name = newName,
+                        avatarFile = copiedAvatar?.first,
+                        avatarMimeType = copiedAvatar?.second ?: "image/jpeg",
+                        clearAvatar = clearAvatar
+                    )
+                } finally {
+                    copiedAvatar?.first?.delete()
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -812,7 +815,9 @@ class AppViewModel internal constructor(
     }
 
     private fun Exception.userFacingMessage(fallback: String): String = when {
-        this is IOException -> "Couldn’t connect. Check your connection and try again."
+        this is java.net.SocketTimeoutException -> "The server took too long to respond. Please try again."
+        this is IOException -> "Couldn’t reach Easy Communication. Please try again."
+        this is ApiException && statusCode == 413 -> PocketBaseApiClient.UPLOAD_SIZE_ERROR
         this is ApiException && statusCode == 429 -> "Too many requests. Wait a moment and try again."
         this is ApiException && statusCode >= 500 -> "The server is unavailable. Try again in a moment."
         this is ApiException -> message.ifBlank { fallback }
@@ -1835,6 +1840,9 @@ class AppViewModel internal constructor(
         viewModelScope.launch {
             val copied = try {
                 copyUriToTempFile(uri, "msg_attachment")
+            } catch (e: ApiException) {
+                _uiState.update { it.copy(errorMessage = e.message) }
+                return@launch
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -1847,11 +1855,6 @@ class AppViewModel internal constructor(
             val (file, mime) = copied
             if (_uiState.value.currentUser?.id != account || conversationId in removedConversations) {
                 file.delete()
-                return@launch
-            }
-            if (file.length() > 50L * 1024L * 1024L) {
-                file.delete()
-                _uiState.update { it.copy(errorMessage = "Attachment exceeds 50 MiB limit.") }
                 return@launch
             }
             val kind = when {
@@ -1952,6 +1955,7 @@ class AppViewModel internal constructor(
             pendingMessageStore.save(ownUser.id, optimistic, attachmentFile, attachmentMimeType)
         } catch (e: Exception) {
             sendingMessageIds.remove(clientMsgId)
+            if (existingClientMessageId == null) attachmentFile?.delete()
             _uiState.update { it.copy(errorMessage = "Could not save the message for retry.") }
             return
         }
@@ -2607,6 +2611,10 @@ class AppViewModel internal constructor(
             resolver.query(uri, null, null, null, null)?.use { cursor ->
                 val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (nameIndex >= 0 && cursor.moveToFirst()) {
+                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIndex >= 0 && !cursor.isNull(sizeIndex) && cursor.getLong(sizeIndex) > PocketBaseApiClient.MAX_UPLOAD_BYTES) {
+                        throw ApiException(413, PocketBaseApiClient.UPLOAD_SIZE_ERROR)
+                    }
                     val displayName = cursor.getString(nameIndex).orEmpty()
                     if (displayName.contains('.')) {
                         ext = "." + displayName.substringAfterLast('.')
@@ -2620,11 +2628,14 @@ class AppViewModel internal constructor(
                     FileOutputStream(tempFile).use { output ->
                         val buffer = ByteArray(64 * 1024)
                         var total = 0L
-                        while (total <= 50L * 1024 * 1024) {
+                        while (true) {
                             val count = input.read(buffer)
                             if (count < 0) break
-                            output.write(buffer, 0, count)
                             total += count
+                            if (total > PocketBaseApiClient.MAX_UPLOAD_BYTES) {
+                                throw ApiException(413, PocketBaseApiClient.UPLOAD_SIZE_ERROR)
+                            }
+                            output.write(buffer, 0, count)
                         }
                     }
                 }
