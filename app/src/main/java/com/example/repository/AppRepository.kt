@@ -167,6 +167,25 @@ class AppViewModel internal constructor(
     private val deletedMessagesFloor = mutableMapOf<String, ChatMessage>()
     private val inFlightDeletes = mutableSetOf<String>()
 
+    private val pushSync: (String, String) -> Unit = { userId, id ->
+        viewModelScope.launch {
+            val state = _uiState.value
+            if (state.currentUser?.id == userId && appInForeground && !state.isBiometricLockedNow) {
+                if (state.chats.any { it.id == id }) refreshConversationData(id)
+                else refreshAllAuthenticatedData()
+            }
+        }
+    }
+
+    override fun onCleared() {
+        if (SystemNotificationAndFcmManager.onPushSynced === pushSync) {
+            SystemNotificationAndFcmManager.onPushSynced = null
+            SystemNotificationAndFcmManager.onDirectReplySentCallback = null
+        }
+        realtimeClient.disconnect()
+        super.onCleared()
+    }
+
     init {
         SystemNotificationAndFcmManager.ensureChannelsCreated(application)
         callCoordinator.peerLookupProvider = { conversationId, peerId ->
@@ -180,6 +199,7 @@ class AppViewModel internal constructor(
             }
         }
 
+        SystemNotificationAndFcmManager.onPushSynced = pushSync
         observeRealtimeEvents()
         if (autoInitialize) {
             startPresenceExpiryWatcher()
@@ -1300,12 +1320,38 @@ class AppViewModel internal constructor(
     }
 
     fun setAppInForeground(visible: Boolean) {
+        val resumed = visible && !appInForeground
         appInForeground = visible
+        if (resumed && _uiState.value.currentUser != null && !_uiState.value.isBiometricLockedNow) {
+            realtimeClient.connectIfAuthenticated()
+            if (_uiState.value.selectedConversationId == null) refreshAllAuthenticatedData()
+            else _uiState.value.selectedConversationId?.let(::refreshConversationData)
+        }
         val conversationId = _uiState.value.selectedConversationId ?: return
         if (visible) {
             viewModelScope.launch {
                 markOpenConversationReadIfNeeded(conversationId, _uiState.value.messagesByConversation[conversationId].orEmpty())
             }
+        }
+    }
+
+    // A silent stream may still look connected. Check only the newest item in the
+    // visible conversation. A full history refresh is needed only if that item changed.
+    internal suspend fun catchUpOpenChat(id: String) {
+        if (!canReadConversation(id)) return
+        val user = _uiState.value.currentUser?.id ?: return
+        val latest = try {
+            apiClient.fetchMessages(conversationId = id, perPage = 1).lastOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        } ?: return
+        if (!canReadConversation(id) || _uiState.value.currentUser?.id != user) return
+        if (synchronized(deleteStateLock) { latest.id in hiddenMessageIds }) return
+        val cached = _uiState.value.messagesByConversation[id]?.find { it.id == latest.id }
+        if (cached == null || cached.updated != latest.updated || cached.deletedAt != latest.deletedAt) {
+            reconcileConversationDataInternal(id)
         }
     }
 
@@ -1687,7 +1733,10 @@ class AppViewModel internal constructor(
                         }
                     } catch (_: Exception) {
                     }
-                    delay(30_000L)
+                    repeat(3) {
+                        delay(10_000L)
+                        withContext(Dispatchers.Main.immediate) { catchUpOpenChat(conversationId) }
+                    }
                 }
             }
         } else {

@@ -46,6 +46,37 @@ class ChatSyncTest {
     }
 
     @Test
+    fun pushRefreshesOpenChatWithoutAnSseEvent() {
+        var text = "initial"
+        val vm = viewModel { req ->
+            when (req.url.encodedPath) {
+                "/api/app/inbox" -> """{"chats":[{"id":"chat","peer":{"id":"peer","name":"Friend"}}],"requests":[]}"""
+                "/api/app/account/session" -> """{"active":true}"""
+                "/api/collections/messages/records" -> """{"items":[{"id":"m1","sender":"peer","conversation":"chat","text":"$text","created":"2026-12-24 00:01:01.000Z"}]}"""
+                else -> """{"items":[]}"""
+            }
+        }
+        val main = shadowOf(Looper.getMainLooper())
+        fun awaitText(expected: String) {
+            val end = System.nanoTime() + Duration.ofSeconds(7).toNanos()
+            while (vm.uiState.value.messagesByConversation["chat"]?.lastOrNull()?.text != expected && System.nanoTime() < end) {
+                Thread.sleep(15)
+                main.idle()
+            }
+            assertEquals(expected, vm.uiState.value.messagesByConversation["chat"]?.lastOrNull()?.text)
+        }
+        runBlocking { vm.reconcileAuthenticatedDataInternal() }
+        vm.openConversation("chat")
+        vm.setAppInForeground(true)
+        awaitText("initial")
+        text = "updated"
+        com.example.call.SystemNotificationAndFcmManager.onPushSynced?.invoke("me", "chat")
+        awaitText("updated")
+        vm.setAppInForeground(false)
+        vm.openConversation(null)
+    }
+
+    @Test
     fun inboxSurvivesAnOutageAndClearsItsRetryStateOnRecovery() = runBlocking {
         var offline = false
         val vm = viewModel { req ->

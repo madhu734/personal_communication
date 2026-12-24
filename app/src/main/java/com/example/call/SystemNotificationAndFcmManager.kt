@@ -125,6 +125,9 @@ object SystemNotificationAndFcmManager {
     }
 
     @Volatile
+    var onPushSynced: ((String, String) -> Unit)? = null
+
+    @Volatile
     var onDirectReplySentCallback: ((String) -> Unit)? = null
 
     fun ensureChannelsCreated(context: Context) {
@@ -590,6 +593,8 @@ class EasyCommunicationMessagingService : FirebaseMessagingService() {
             val latestPeerMsg = messages.lastOrNull { it.sender != ownUser.id && !it.isDeleted }
             if (latestPeerMsg != null) {
                 // Acknowledge that the message was genuinely synced to this device (`✓✓` gray Delivered)
+                // Delivery acknowledgement alone does not update an already open chat.
+                SystemNotificationAndFcmManager.onPushSynced?.invoke(ownUser.id, conversationId)
                 api.markConversationDelivered(conversationId, latestPeerMsg.id)
                 if (showNotification && !SystemNotificationAndFcmManager.isChatVisible(conversationId)) {
                     val member = api.fetchConversationMembers(conversationId).firstOrNull { it.user == ownUser.id } ?: return

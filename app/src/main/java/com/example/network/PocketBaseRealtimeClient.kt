@@ -47,6 +47,7 @@ class PocketBaseRealtimeClient(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sseHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
+        .pingInterval(30, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS) // Keep SSE stream open while foregrounded
         .retryOnConnectionFailure(true)
         .build()
@@ -59,6 +60,7 @@ class PocketBaseRealtimeClient(
         .callTimeout(20, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
+    private var handshake: Job? = null
     private var reconnectJob: Job? = null
     private var retryDelayMs = 1_000L
     @Volatile
@@ -99,6 +101,7 @@ class PocketBaseRealtimeClient(
     fun disconnect() {
         shouldStayConnected = false
         connectionGeneration++
+        handshake?.cancel()
         reconnectJob?.cancel()
         reconnectJob = null
         retryDelayMs = 1_000L
@@ -116,9 +119,17 @@ class PocketBaseRealtimeClient(
         val request = Request.Builder()
             .url("${sessionStore.baseUrl}/api/realtime")
             .header("Accept", "text/event-stream")
+            .header("Accept-Encoding", "identity")
+            .header("Cache-Control", "no-cache")
             .header("Authorization", token)
             .build()
 
+        // Some intermediaries accept the HTTP connection but never deliver PB_CONNECT.
+        handshake?.cancel()
+        handshake = scope.launch {
+            delay(35_000L)
+            if (!_isConnected.value) retryConnection(generation)
+        }
         val factory = EventSources.createFactory(sseHttpClient)
         activeEventSource = factory.newEventSource(request, object : EventSourceListener() {
             override fun onOpen(eventSource: EventSource, response: Response) {
@@ -148,9 +159,7 @@ class PocketBaseRealtimeClient(
                     val action = json.optString("action")
                     val record = json.optJSONObject("record") ?: return
                     val topic = type.orEmpty()
-                    val collection = topic.substringBefore("/").ifBlank {
-                        record.optString("collectionName")
-                    }
+                    val collection = record.optString("collectionName").ifBlank { topic.substringBefore("/") }
                     if (action.isNotBlank() && collection.isNotBlank()) {
                         _events.tryEmit(
                             RealtimeRecordEvent(
@@ -202,6 +211,7 @@ class PocketBaseRealtimeClient(
     private fun markSubscribed(generation: Long) {
         if (generation != connectionGeneration || !shouldStayConnected) return
         retryDelayMs = 1_000L
+        handshake?.cancel()
         _isConnected.value = true
         _onReconnected.tryEmit(Unit)
     }
@@ -209,6 +219,7 @@ class PocketBaseRealtimeClient(
     @Synchronized
     private fun retryConnection(generation: Long) {
         if (generation != connectionGeneration || !shouldStayConnected) return
+        handshake?.cancel()
         val retryGeneration = ++connectionGeneration
         activeEventSource?.cancel()
         activeEventSource = null
