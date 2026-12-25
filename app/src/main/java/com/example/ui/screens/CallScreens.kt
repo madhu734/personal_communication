@@ -694,73 +694,79 @@ private fun ActiveCallControlDock(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            RoundCallControlButton(
-                icon = if (callState.isMicEnabled) Icons.Default.Mic else Icons.Default.MicOff,
-                contentDescription = if (callState.isMicEnabled) "Mute Microphone" else "Unmute Microphone",
-                backgroundColor = if (callState.isMicEnabled) Color.White.copy(alpha = 0.14f)
-                else Color.White,
-                iconTint = if (callState.isMicEnabled) Color.White else DeepForestBg,
-                onClick = onToggleMic,
-                testTag = "call_toggle_mic_btn"
-            )
+            // Keep hang-up reachable even when secondary actions need to scroll.
+            Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RoundCallControlButton(
+                    icon = if (callState.isMicEnabled) Icons.Default.Mic else Icons.Default.MicOff,
+                    contentDescription = if (callState.isMicEnabled) "Mute Microphone" else "Unmute Microphone",
+                    backgroundColor = if (callState.isMicEnabled) Color.White.copy(alpha = 0.14f)
+                    else Color.White,
+                    iconTint = if (callState.isMicEnabled) Color.White else DeepForestBg,
+                    onClick = onToggleMic,
+                    testTag = "call_toggle_mic_btn"
+                )
 
-            RoundCallControlButton(
-                icon = if (callState.isCameraEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                contentDescription = if (callState.isCameraEnabled) "Turn Off Camera" else "Turn On Camera",
-                backgroundColor = if (callState.isCameraEnabled) EmeraldPrimaryDark
-                else Color.White.copy(alpha = 0.14f),
-                iconTint = if (callState.isCameraEnabled) Color(0xFF042F2E) else Color.White,
-                onClick = onToggleCamera,
-                testTag = "call_toggle_camera_btn"
-            )
+                RoundCallControlButton(
+                    icon = if (callState.isCameraEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                    contentDescription = if (callState.isCameraEnabled) "Turn Off Camera" else "Turn On Camera",
+                    backgroundColor = if (callState.isCameraEnabled) EmeraldPrimaryDark
+                    else Color.White.copy(alpha = 0.14f),
+                    iconTint = if (callState.isCameraEnabled) Color(0xFF042F2E) else Color.White,
+                    onClick = onToggleCamera,
+                    testTag = "call_toggle_camera_btn"
+                )
 
-            RoundCallControlButton(
-                icon = when (callState.currentEndpoint.type) {
-                    AudioEndpointType.BLUETOOTH -> Icons.Default.BluetoothAudio
-                    AudioEndpointType.WIRED_HEADSET -> Icons.Default.Headset
-                    AudioEndpointType.SPEAKER -> Icons.AutoMirrored.Filled.VolumeUp
-                    AudioEndpointType.EARPIECE -> Icons.Default.PhoneInTalk
-                },
-                contentDescription = "Select Audio Output (${callState.currentEndpoint.name})",
-                backgroundColor = Color.White.copy(alpha = 0.14f),
-                iconTint = Color.White,
-                onClick = onOpenAudioPicker,
-                testTag = "call_audio_route_picker_btn"
-            )
+                RoundCallControlButton(
+                    icon = when (callState.currentEndpoint.type) {
+                        AudioEndpointType.BLUETOOTH -> Icons.Default.BluetoothAudio
+                        AudioEndpointType.WIRED_HEADSET -> Icons.Default.Headset
+                        AudioEndpointType.SPEAKER -> Icons.AutoMirrored.Filled.VolumeUp
+                        AudioEndpointType.EARPIECE -> Icons.Default.PhoneInTalk
+                    },
+                    contentDescription = "Select Audio Output (${callState.currentEndpoint.name})",
+                    backgroundColor = Color.White.copy(alpha = 0.14f),
+                    iconTint = Color.White,
+                    onClick = onOpenAudioPicker,
+                    testTag = "call_audio_route_picker_btn"
+                )
 
-            RoundCallControlButton(
-                icon = if (callState.isScreenSharing) Icons.AutoMirrored.Filled.StopScreenShare
-                else Icons.AutoMirrored.Filled.ScreenShare,
-                contentDescription = if (callState.isScreenSharing) "Stop Screen Share" else "Share Screen",
-                backgroundColor = if (callState.isScreenSharing) EmeraldPrimaryDark
-                else Color.White.copy(alpha = 0.14f),
-                iconTint = if (callState.isScreenSharing) Color(0xFF042F2E) else Color.White,
-                onClick = onToggleScreenShare,
-                testTag = "call_screen_share_btn"
-            )
+                RoundCallControlButton(
+                    icon = if (callState.isScreenSharing) Icons.AutoMirrored.Filled.StopScreenShare
+                    else Icons.AutoMirrored.Filled.ScreenShare,
+                    contentDescription = if (callState.isScreenSharing) "Stop Screen Share" else "Share Screen",
+                    backgroundColor = if (callState.isScreenSharing) EmeraldPrimaryDark
+                    else Color.White.copy(alpha = 0.14f),
+                    iconTint = if (callState.isScreenSharing) Color(0xFF042F2E) else Color.White,
+                    onClick = onToggleScreenShare,
+                    testTag = "call_screen_share_btn"
+                )
 
-            RoundCallControlButton(
-                icon = if (callState.secureBy.isNotBlank()) Icons.Default.Lock else Icons.Default.LockOpen,
-                contentDescription = if (callState.secureBy.isNotBlank()) "Secure mode on" else "Secure mode off",
-                backgroundColor = if (callState.secureBy.isNotBlank()) EmeraldPrimaryDark else Color.White.copy(alpha = 0.14f),
-                iconTint = Color.White,
-                onClick = onToggleSecure,
-                testTag = "call_secure_mode_btn"
-            )
+                RoundCallControlButton(
+                    icon = if (callState.secureBy.isNotBlank()) Icons.Default.Lock else Icons.Default.LockOpen,
+                    contentDescription = if (callState.secureBy.isNotBlank()) "Secure mode on" else "Secure mode off",
+                    backgroundColor = if (callState.secureBy.isNotBlank()) EmeraldPrimaryDark else Color.White.copy(alpha = 0.14f),
+                    iconTint = Color.White,
+                    onClick = onToggleSecure,
+                    testTag = "call_secure_mode_btn"
+                )
 
-            RoundCallControlButton(
-                icon = Icons.AutoMirrored.Filled.Chat,
-                contentDescription = "Open In-Call Chat",
-                backgroundColor = Color.White.copy(alpha = 0.14f),
-                iconTint = Color.White,
-                onClick = onOpenInCallChat,
-                testTag = "call_open_chat_btn"
-            )
+                RoundCallControlButton(
+                    icon = Icons.AutoMirrored.Filled.Chat,
+                    contentDescription = "Open In-Call Chat",
+                    backgroundColor = Color.White.copy(alpha = 0.14f),
+                    iconTint = Color.White,
+                    onClick = onOpenInCallChat,
+                    testTag = "call_open_chat_btn"
+                )
+            }
 
             RoundCallControlButton(
                 icon = Icons.Default.CallEnd,
@@ -782,7 +788,7 @@ private fun RoundCallControlButton(
     iconTint: Color,
     onClick: () -> Unit,
     testTag: String,
-    sizeDp: Int = 52
+    sizeDp: Int = 48
 ) {
     Surface(
         shape = CircleShape,
