@@ -55,7 +55,7 @@ internal fun MessageSelectionBar(
     chats: List<ChatSummary>,
     source: String,
     owner: String,
-    onReply: (ChatMessage) -> Unit,
+    onReply: ((ChatMessage) -> Unit)?,
     submit: (List<MessageTask>, (Int) -> Unit, (List<MessageTask>) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
@@ -87,7 +87,7 @@ internal fun MessageSelectionBar(
             modifier = Modifier.testTag("selection_count")) },
         actions = {
             if (!state.busy && count > 0) {
-                if (count == 1 && !chosen[0].isDeleted && !chosen[0].viewOnce) {
+                if (onReply != null && count == 1 && !chosen[0].isDeleted && !chosen[0].viewOnce) {
                     IconButton(onClick = { onReply(chosen[0]); state.clear() }) {
                         Icon(Icons.AutoMirrored.Filled.Reply, "Reply")
                     }

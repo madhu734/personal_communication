@@ -40,6 +40,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -624,11 +628,40 @@ fun ChatDetailScreen(
                 }
 
                 val picked = msg.id in selection.ids
+                val allowReply = !selecting && msg.canSelect() && !msg.viewOnce && !msg.isDeleted
+                var drag by remember(msg.id) { mutableStateOf(0f) }
+                val threshold = with(LocalDensity.current) { 56.dp.toPx() }
+                val haptics = LocalHapticFeedback.current
+                val offset by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = if (allowReply) drag else 0f, label = "replyOffset"
+                )
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(
                     if (picked) MaterialTheme.colorScheme.primary.copy(alpha = 0.17f)
                     else androidx.compose.ui.graphics.Color.Transparent
                 ).padding(top = if (!dayChanged && previous?.sender != msg.sender) 6.dp else 0.dp)) {
-                Box(Modifier.padding(start = if (selecting) 34.dp else 0.dp)) {
+                if (offset > 2f) Icon(Icons.AutoMirrored.Filled.Reply, null,
+                    Modifier.align(Alignment.CenterStart).padding(start = 6.dp)
+                        .graphicsLayer { alpha = (offset / threshold).coerceIn(0f, 1f) },
+                    tint = MaterialTheme.colorScheme.primary)
+                Box(Modifier.padding(start = if (selecting) 34.dp else 0.dp)
+                    .graphicsLayer { translationX = offset }
+                    .pointerInput(msg, allowReply, threshold) {
+                        if (!allowReply) return@pointerInput
+                        detectHorizontalDragGestures(
+                            onDragStart = { drag = 0f },
+                            onDragCancel = { drag = 0f },
+                            onDragEnd = {
+                                if (drag >= threshold) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.setReplyTarget(msg)
+                                }
+                                drag = 0f
+                            }
+                        ) { change, delta ->
+                            change.consume()
+                            drag = (drag + delta).coerceIn(0f, threshold * 1.35f)
+                        }
+                    }) {
                 MessageBubbleItem(
                     message = msg,
                     onSelect = { selection.toggle(msg) },

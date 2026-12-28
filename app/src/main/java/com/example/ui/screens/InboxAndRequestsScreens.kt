@@ -96,6 +96,16 @@ fun ChatsListScreen(
     viewModel: AppViewModel
 ) {
     var muteTargetChat by remember { mutableStateOf<ChatSummary?>(null) }
+    var filter by rememberSaveable(uiState.currentUser?.id) { mutableStateOf("") }
+    var unreadOnly by rememberSaveable(uiState.currentUser?.id) { mutableStateOf(false) }
+    val displayed = remember(uiState.chats, filter, unreadOnly) {
+        uiState.chats.filter { chat ->
+            (!unreadOnly || chat.unreadCount > 0) &&
+                (chat.peer.name.contains(filter.trim(), ignoreCase = true) ||
+                    chat.lastMessage?.takeUnless { it.isDeleted || it.viewOnce }?.text
+                        ?.contains(filter.trim(), ignoreCase = true) == true)
+        }
+    }
 
     if (muteTargetChat != null) {
         val chat = muteTargetChat!!
@@ -116,6 +126,32 @@ fun ChatsListScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        if (uiState.chats.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = filter, onValueChange = { filter = it }, singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("chat_filter"),
+                    shape = RoundedCornerShape(28.dp),
+                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    placeholder = { Text("Search chats", maxLines = 1) },
+                    trailingIcon = if (filter.isNotEmpty()) ({
+                        IconButton(onClick = { filter = "" }) { Icon(Icons.Default.Close, "Clear search") }
+                    }) else null
+                )
+                androidx.compose.material3.FilterChip(
+                    selected = unreadOnly, onClick = { unreadOnly = !unreadOnly },
+                    label = { Text("Unread") }, shape = RoundedCornerShape(22.dp)
+                )
+            }
+            if (displayed.isEmpty()) {
+                Box(Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = { unreadOnly = false; filter = "" }) {
+                        Text(if (unreadOnly && filter.isBlank()) "All caught up · Show all chats" else "No matches · Clear filters")
+                    }
+                }
+            }
+        }
         if (uiState.inboxSyncUnavailable) {
             TextButton(onClick = viewModel::refreshAllAuthenticatedData) { Text("Couldn’t refresh chats · Retry") }
         }
@@ -152,7 +188,7 @@ fun ChatsListScreen(
                     .fillMaxSize()
                     .testTag("inbox_chats_list")
             ) {
-                items(uiState.chats, key = { it.id }) { chat ->
+                items(displayed, key = { it.id }) { chat ->
                     ChatRowCard(
                         chat = chat,
                         ownUserId = uiState.currentUser?.id.orEmpty(),
@@ -186,6 +222,7 @@ private fun ChatRowCard(
         chat.peerTyping -> "typing…"
         lastMsg == null -> "Tap to start chatting"
         lastMsg.isDeleted -> "This message was deleted."
+        lastMsg.viewOnce -> if (lastMsg.openedAt.isNotBlank()) "Opened" else "View once"
         lastMsg.kind == MessageKind.IMAGE -> "Photo" + (if (lastMsg.text.isNotBlank()) ": ${lastMsg.text}" else "")
         lastMsg.kind == MessageKind.VOICE -> lastMsg.text.ifBlank { "Voice note" }
         lastMsg.kind == MessageKind.VIDEO -> "Video" + (if (lastMsg.text.isNotBlank()) ": ${lastMsg.text}" else "")
@@ -258,7 +295,7 @@ private fun ChatRowCard(
                     if (lastMsg != null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = formatShortTimestamp(lastMsg.created),
+                                text = inboxTime(lastMsg.created),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -284,7 +321,7 @@ private fun ChatRowCard(
                         text = snippetText,
                         style = MaterialTheme.typography.bodyMedium,
                         fontStyle = if (chat.peerTyping || lastMsg?.isDeleted == true) FontStyle.Italic else FontStyle.Normal,
-                        fontWeight = if (chat.peerTyping) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (chat.peerTyping || chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (chat.peerTyping) OnlineGreen
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -824,6 +861,19 @@ private fun RequestItemCard(
                 }
             }
         }
+    }
+}
+
+private fun inboxTime(raw: String): String {
+    val timestamp = com.example.model.parsePocketBaseInstantMillis(raw)
+    if (timestamp <= 0L) return formatShortTimestamp(raw)
+    val date = Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).toLocalDate()
+    val today = java.time.LocalDate.now()
+    return when {
+        date == today -> formatShortTimestamp(raw)
+        date == today.minusDays(1) -> "Yesterday"
+        date.isAfter(today.minusDays(7)) -> date.format(DateTimeFormatter.ofPattern("EEE"))
+        else -> date.format(DateTimeFormatter.ofPattern(if (date.year == today.year) "d MMM" else "d MMM yy"))
     }
 }
 

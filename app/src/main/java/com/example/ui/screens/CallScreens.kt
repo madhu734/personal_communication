@@ -249,6 +249,7 @@ fun FullScreenCallOverlay(
                         coordinator.updateInCallChatDraft("")
                     }
                 },
+                batchViewModel = viewModel,
                 onDeleteForMe = { viewModel.deleteMessageForMe(it) },
                 onDeleteForEveryone = { viewModel.deleteMessageForEveryone(it) }
             )
@@ -1006,10 +1007,18 @@ internal fun InCallChatSheetContent(
     onDraftChanged: (String) -> Unit,
     onSend: () -> Unit,
     onDeleteForMe: (ChatMessage) -> Unit = {},
-    onDeleteForEveryone: (ChatMessage) -> Unit = {}
+    onDeleteForEveryone: (ChatMessage) -> Unit = {},
+    batchViewModel: AppViewModel? = null
 ) {
     val haptic = LocalHapticFeedback.current
     var expandedMenuMessageKey by remember { mutableStateOf<String?>(null) }
+    val selection = remember(conversationId, ownUserId) { MessageSelection() }
+    val picked = messages.filter { it.id in selection.ids }
+    val selecting = batchViewModel != null && (picked.isNotEmpty() || selection.busy)
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(messages.lastOrNull()?.id) {
+        if (!selecting && messages.isNotEmpty()) list.scrollToItem(minOf(14, messages.lastIndex))
+    }
 
     Column(
         modifier = Modifier
@@ -1017,7 +1026,13 @@ internal fun InCallChatSheetContent(
             .height(380.dp)
             .padding(16.dp)
     ) {
-        Text(
+        if (selecting && batchViewModel != null) {
+            MessageSelectionBar(selection, picked, batchViewModel.uiState.value.chats,
+                conversationId, ownUserId, onReply = null,
+                submit = { tasks, progress, finished ->
+                    batchViewModel.applyMessageBatch(conversationId, tasks, progress, finished)
+                })
+        } else Text(
             text = "In-Call Chat with $peerName",
             style = MaterialTheme.typography.titleLarge,
             color = Color.White
@@ -1064,6 +1079,7 @@ internal fun InCallChatSheetContent(
         }
 
         LazyColumn(
+            state = list,
             contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
@@ -1085,19 +1101,20 @@ internal fun InCallChatSheetContent(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (msg.isDeleted) Color.White.copy(alpha = 0.06f)
+                        color = if (msg.id in selection.ids) Color(0xFF19614E)
+                        else if (msg.isDeleted) Color.White.copy(alpha = 0.06f)
                         else Color.White.copy(alpha = 0.1f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .combinedClickable(
                                 enabled = isSaved,
                                 onClick = {
-                                    if (isSaved) expandedMenuMessageKey = msgKey
+                                    if (selecting) selection.toggle(msg) else if (isSaved) expandedMenuMessageKey = msgKey
                                 },
                                 onLongClick = {
                                     if (isSaved) {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        expandedMenuMessageKey = msgKey
+                                        if (batchViewModel != null) selection.toggle(msg) else expandedMenuMessageKey = msgKey
                                     }
                                 }
                             )
@@ -1159,7 +1176,8 @@ internal fun InCallChatSheetContent(
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
-                                if (isOwn) {
+                                if (msg.id in selection.ids) Icon(Icons.Default.Check, "Selected", tint = Color.White)
+                                else if (isOwn) {
                                     MessageTickIndicator(deliveryState = msg.deliveryState)
                                 }
                             }
@@ -1203,7 +1221,7 @@ internal fun InCallChatSheetContent(
             }
         }
 
-        Row(
+        if (!selecting) Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
