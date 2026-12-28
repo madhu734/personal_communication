@@ -8,6 +8,8 @@ import com.example.network.PocketBaseApiClient
 import com.example.network.PocketBaseRealtimeClient
 import com.example.repository.AppViewModel
 import com.example.storage.SessionAndMuteStore
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -27,6 +29,10 @@ import org.robolectric.annotation.Config
 import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -47,12 +53,12 @@ class ChatSyncTest {
 
     @Test
     fun pushRefreshesOpenChatWithoutAnSseEvent() {
-        var text = "initial"
+        val text = AtomicReference("initial")
         val vm = viewModel { req ->
             when (req.url.encodedPath) {
                 "/api/app/inbox" -> """{"chats":[{"id":"chat","peer":{"id":"peer","name":"Friend"}}],"requests":[]}"""
                 "/api/app/account/session" -> """{"active":true}"""
-                "/api/collections/messages/records" -> """{"items":[{"id":"m1","sender":"peer","conversation":"chat","text":"$text","created":"2026-12-24 00:01:01.000Z"}]}"""
+                "/api/collections/messages/records" -> """{"items":[{"id":"m1","sender":"peer","conversation":"chat","text":"${text.get()}","created":"2026-12-24 00:01:01.000Z"}]}"""
                 else -> """{"items":[]}"""
             }
         }
@@ -69,11 +75,38 @@ class ChatSyncTest {
         vm.openConversation("chat")
         vm.setAppInForeground(true)
         awaitText("initial")
-        text = "updated"
+        text.set("updated")
         com.example.call.SystemNotificationAndFcmManager.onPushSynced?.invoke("me", "chat")
         awaitText("updated")
         vm.setAppInForeground(false)
         vm.openConversation(null)
+    }
+
+    @Test
+    fun slowResponseCannotOverwriteNewerChatSnapshot() = runBlocking {
+        val calls = AtomicInteger()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val vm = viewModel { req ->
+            if (req.url.encodedPath == "/api/collections/messages/records") {
+                val number = calls.incrementAndGet()
+                if (number == 1) {
+                    started.countDown()
+                    check(release.await(8, TimeUnit.SECONDS))
+                }
+                """{"items":[{"id":"m1","sender":"peer","conversation":"chat","text":"$number","created":"2026-12-24 00:01:01.000Z"}]}"""
+            } else """{"items":[]}"""
+        }
+        val slow = async(start = CoroutineStart.UNDISPATCHED) { vm.reconcileConversationDataInternal("chat") }
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            vm.reconcileConversationDataInternal("chat")
+            assertEquals("2", vm.uiState.value.messagesByConversation["chat"]?.single()?.text)
+        } finally {
+            release.countDown()
+        }
+        slow.await()
+        assertEquals("2", vm.uiState.value.messagesByConversation["chat"]?.single()?.text)
     }
 
     @Test

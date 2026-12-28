@@ -156,6 +156,10 @@ class AppViewModel internal constructor(
     private val pendingRetryAttachments = mutableMapOf<String, Pair<File, String>>()
     private val pendingMessageStore by lazy { PendingMessageStore(getApplication()) }
     private var conversationRevision = 0L
+    // Main-thread ordering across the inbox, opening a chat, resuming and FCM.
+    // Only a successful snapshot supersedes older requests, independently per chat.
+    private var nextSnapshot = 0L
+    private val appliedSnapshots = mutableMapOf<String, Long>()
     private val removedConversations = mutableSetOf<String>()
     private val deletingConversations = mutableSetOf<String>()
     private var retryQueueAfterInbox = false
@@ -810,6 +814,7 @@ class AppViewModel internal constructor(
      */
     fun performLocalSignOutCleanup(reasonBanner: String?) {
         conversationRevision++
+        appliedSnapshots.clear()
         removedConversations.clear()
         deletingConversations.clear()
         retryQueueAfterInbox = false
@@ -1017,6 +1022,7 @@ class AppViewModel internal constructor(
                 .takeIf { it.isNotBlank() && callCoordinator.uiState.value.phase != com.example.model.CallPhase.IDLE }
             val activeReactionsTargetIds = setOfNotNull(selectedConvId, inCallConvId)
 
+            val snapshot = ++nextSnapshot
             val (calls, fetchedReactions, fetchedByChat) = coroutineScope {
                 val callsDeferred = async(Dispatchers.IO) {
                     try {
@@ -1070,12 +1076,14 @@ class AppViewModel internal constructor(
             val updatedReactionsMap = _uiState.value.reactionsByConversation.toMutableMap()
 
             for ((convId, fetchedReacts) in fetchedReactions) {
-                if (fetchedReacts != null) {
+                if (fetchedReacts != null && (appliedSnapshots[convId] ?: 0L) < snapshot) {
                     updatedReactionsMap[convId] = fetchedReacts
                 }
             }
 
             for ((chatId, serverMsgs) in fetchedByChat) {
+                if ((appliedSnapshots[chatId] ?: 0L) >= snapshot) continue
+                appliedSnapshots[chatId] = snapshot
                 val existingList = updatedMessagesMap[chatId].orEmpty()
                 val existingFailed = existingList.filter {
                     it.deliveryState == MessageDeliveryState.FAILED ||
@@ -1154,6 +1162,7 @@ class AppViewModel internal constructor(
         if (conversationId in removedConversations) return
         if (conversationId.isBlank()) return
         val ownUser = _uiState.value.currentUser ?: return
+        val snapshot = ++nextSnapshot
         try {
             val currentList = _uiState.value.messagesByConversation[conversationId].orEmpty()
             val targetPerPage = maxOf(30, currentList.count { !it.id.startsWith("local_") } + 10)
@@ -1179,7 +1188,8 @@ class AppViewModel internal constructor(
             }
 
             if (_uiState.value.currentUser?.id != ownUser.id) return
-            if (revision != conversationRevision) return
+            if (revision != conversationRevision || (appliedSnapshots[conversationId] ?: 0L) >= snapshot) return
+            appliedSnapshots[conversationId] = snapshot
             if (serverHides != null) {
                 synchronized(deleteStateLock) {
                     serverHides.forEach { hide ->
@@ -1258,6 +1268,7 @@ class AppViewModel internal constructor(
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             if (_uiState.value.currentUser?.id != ownUser.id) return
+            if (revision != conversationRevision || (appliedSnapshots[conversationId] ?: 0L) > snapshot) return
             if (isTemporarySyncFailure(e)) {
                 _uiState.update { it.copy(unavailableConversations = it.unavailableConversations + conversationId) }
             } else handleApiFailure(e, "Failed to refresh conversation.")
@@ -1668,6 +1679,7 @@ class AppViewModel internal constructor(
 
     private fun forgetConversation(id: String, user: String) {
         conversationRevision++
+        appliedSnapshots.remove(id)
         removedConversations.add(id)
         val snapshot = _uiState.value
         if (snapshot.selectedConversationId == id) {
