@@ -43,10 +43,10 @@
 
 ### Signed Android releases
 
-Increment both versionCode and versionName in app/build.gradle.kts before a new release. The main branch builds both APKs, checks the signing fingerprint and runs the tests. An existing version is left intact. Manual workflow runs on other branches only produce test artifacts.
+Increment both versionCode and versionName in app/build.gradle.kts before a new release. The main branch builds the ARM64 APK with `-PphoneArm64`, checks the signing fingerprint and runs the tests. An existing version is left intact. Manual workflow runs on other branches only produce test artifacts.
 
 - Easy-Communication-latest.apk targets ARM64 phones.
-- Easy-Communication-universal.apk is the fallback for other processors.
+- To build a universal APK locally when needed, omit `-PphoneArm64` in a separate `gradle :app:assembleRelease` run. The website links only to the ARM64 asset.
 - GitHub Actions uses KEYSTORE_BASE64 with the upload alias, STORE_PASSWORD and KEY_PASSWORD. The existing signing key is required for updates.
 - GOOGLE_SERVICES_JSON_BASE64 supplies the Firebase configuration for push notifications.
 

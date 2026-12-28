@@ -363,10 +363,10 @@ object SystemNotificationAndFcmManager {
             action = ACTION_DIRECT_REPLY
             putExtra(EXTRA_CONVERSATION_ID, conversationId)
             putExtra(EXTRA_PEER_NAME, peerName)
-            // Generate a fresh client_message_id or reuse existing failed one
+            // New replies need a new ID. Only Retry Reply should reuse a failed one.
             putExtra(
                 EXTRA_CLIENT_MESSAGE_ID,
-                failedClientMessageId ?: UUID.randomUUID().toString()
+                UUID.randomUUID().toString()
             )
         }
         val replyPendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

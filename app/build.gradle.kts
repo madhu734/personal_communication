@@ -101,6 +101,7 @@ dependencies {
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.browser)
   implementation(libs.androidx.biometric)
+  implementation("androidx.fragment:fragment:1.8.9")
   implementation(libs.androidx.core.telecom)
   implementation(libs.livekit.android)
   // implementation(libs.androidx.camera.camera2)

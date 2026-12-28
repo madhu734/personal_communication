@@ -128,6 +128,7 @@ fun FullScreenCallOverlay(
     val context = LocalContext.current
     val coordinator = viewModel.callCoordinator
     val activeRoom by coordinator.activeRoomFlow.collectAsStateWithLifecycle()
+    val remoteVideo by coordinator.remoteVideoTrack.collectAsStateWithLifecycle()
     val localVideoTrack by coordinator.localVideoTrack.collectAsStateWithLifecycle()
     val appUiState by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -274,6 +275,12 @@ fun FullScreenCallOverlay(
             viewModel = viewModel
         )
 
+        if (remoteVideo != null && !callState.isFocusMode) {
+            Box(Modifier.fillMaxWidth().height(148.dp).background(
+                Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))
+            ))
+        }
+
         AnimatedVisibility(
             visible = callState.isCameraEnabled && !callState.isFocusMode && !callState.isInPipMode,
             modifier = Modifier
@@ -320,14 +327,23 @@ fun FullScreenCallOverlay(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = if (callState.kind == CallKind.VIDEO || callState.isCameraEnabled) "Video call" else "Audio call",
+                            text = when {
+                                remoteVideo != null -> callState.peer.name.ifBlank { "Video call" }
+                                callState.isCameraEnabled -> "Video call"
+                                callState.kind == CallKind.VIDEO && callState.phase != CallPhase.ACTIVE -> "Video call"
+                                else -> "Audio call"
+                            },
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White
                         )
                         Text(
                             text = when (callState.phase) {
-                                CallPhase.ACTIVE -> formatCallDuration(callState.connectedElapsedSeconds)
+                                CallPhase.ACTIVE -> when {
+                                    callState.statusBannerText.contains("unavailable", true) ||
+                                        callState.statusBannerText.startsWith("Unable") -> callState.statusBannerText
+                                    else -> formatCallDuration(callState.connectedElapsedSeconds)
+                                }
                                 CallPhase.INCOMING_RINGING -> "Incoming"
                                 CallPhase.OUTGOING_RINGING -> "Calling"
                                 CallPhase.RECONNECTING -> "Reconnecting…"
@@ -784,35 +800,38 @@ fun InAppMinimizedCallCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${formatCallDuration(callState.connectedElapsedSeconds)} • Tap to expand",
+                    text = if (callState.phase == CallPhase.ACTIVE) formatCallDuration(callState.connectedElapsedSeconds) else callState.statusBannerText,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = JetBrainsMonoFontFamily,
                     color = Color(0xFFA7F3D0)
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoundCallControlButton(
-                    icon = if (callState.isMicEnabled) Icons.Default.Mic else Icons.Default.MicOff,
-                    contentDescription = if (callState.isMicEnabled) "Mute Mic" else "Unmute Mic",
-                    backgroundColor = if (callState.isMicEnabled) Color.White.copy(alpha = 0.16f)
-                    else Color.White,
-                    iconTint = if (callState.isMicEnabled) Color.White else DeepForestBg,
-                    onClick = { coordinator.toggleMic() },
-                    testTag = "mini_call_mic_btn",
-                    sizeDp = 42
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (callState.phase != CallPhase.INCOMING_RINGING) {
+                    RoundCallControlButton(
+                        icon = if (callState.isMicEnabled) Icons.Default.Mic else Icons.Default.MicOff,
+                        contentDescription = if (callState.isMicEnabled) "Mute Mic" else "Unmute Mic",
+                        backgroundColor = if (callState.isMicEnabled) Color.White.copy(alpha = 0.16f)
+                        else Color.White,
+                        iconTint = if (callState.isMicEnabled) Color.White else DeepForestBg,
+                        onClick = { coordinator.toggleMic() },
+                        testTag = "mini_call_mic_btn",
+                        sizeDp = 42
+                    )
 
-                RoundCallControlButton(
-                    icon = if (callState.isCameraEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                    contentDescription = if (callState.isCameraEnabled) "Turn Off Camera" else "Turn On Camera",
-                    backgroundColor = if (callState.isCameraEnabled) EmeraldPrimaryDark
-                    else Color.White.copy(alpha = 0.16f),
-                    iconTint = if (callState.isCameraEnabled) Color(0xFF042F2E) else Color.White,
-                    onClick = { coordinator.toggleCamera() },
-                    testTag = "mini_call_camera_btn",
-                    sizeDp = 42
-                )
+                    RoundCallControlButton(
+                        icon = if (callState.isCameraEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                        contentDescription = if (callState.isCameraEnabled) "Turn Off Camera" else "Turn On Camera",
+                        backgroundColor = if (callState.isCameraEnabled) EmeraldPrimaryDark
+                        else Color.White.copy(alpha = 0.16f),
+                        iconTint = if (callState.isCameraEnabled) Color(0xFF042F2E) else Color.White,
+                        onClick = { coordinator.toggleCamera() },
+                        testTag = "mini_call_camera_btn",
+                        sizeDp = 42
+                    )
+                }
 
                 RoundCallControlButton(
                     icon = Icons.Default.Expand,
