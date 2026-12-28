@@ -684,13 +684,20 @@ fun ChatDetailScreen(
                 )
                 }
                 if (selecting && msg.canSelect()) {
+                    // The selection target covers the bubble. Keep it identifiable for TalkBack.
+                    val summary = when {
+                        msg.isDeleted -> "Deleted message"
+                        msg.viewOnce -> "View-once media"
+                        else -> msg.text.take(120).ifBlank { msg.kind.wireName }
+                    }
+                    val action = if (picked) "Deselect message" else "Select message"
                     Box(Modifier.matchParentSize().combinedClickable(
                         enabled = !selection.busy,
                         onClick = { selection.toggle(msg) },
                         onLongClick = { selection.toggle(msg) }
                     ).testTag("select_${msg.id}")) {
                         Icon(if (picked) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                            if (picked) "Deselect message" else "Select message",
+                            "$action, ${if (isOwn) "You" else chat.peer.name}, $summary",
                             tint = if (picked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.align(Alignment.CenterStart).padding(start = 4.dp).size(24.dp))
                     }

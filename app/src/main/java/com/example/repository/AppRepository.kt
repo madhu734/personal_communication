@@ -7,6 +7,7 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.call.CallCoordinator
@@ -1911,7 +1912,8 @@ class AppViewModel internal constructor(
                 if (sent > 0) refreshAllAuthenticatedData()
                 val action = if (tasks.first().action == MessageAction.FORWARD) "forwarded" else "deleted"
                 val detail = if (unavailable == 0) "" else " · $unavailable unavailable"
-                _uiState.update { it.copy(bannerMessage = "$sent $action$detail") }
+                // Keep the toolbar and scroll position stable, including in-call chat.
+                Toast.makeText(getApplication<Application>(), "$sent $action$detail", Toast.LENGTH_SHORT).show()
                 complete(left)
             } finally {
                 batchInProgress = false
@@ -1929,7 +1931,7 @@ class AppViewModel internal constructor(
                 apiClient.forwardMedia(message.id, destination.id, nonce)
                 if (_uiState.value.currentUser?.id != user.id) return@launch
                 refreshAllAuthenticatedData()
-                _uiState.update { it.copy(bannerMessage = "Forwarded to ${destination.peer.name}") }
+                Toast.makeText(getApplication<Application>(), "Message forwarded", Toast.LENGTH_SHORT).show()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
