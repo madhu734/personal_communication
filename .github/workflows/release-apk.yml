@@ -1,7 +1,7 @@
 name: Verify signed Android release
 on:
   push:
-    branches: [main, ec-inbox-130]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
