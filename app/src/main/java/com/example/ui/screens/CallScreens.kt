@@ -123,7 +123,8 @@ fun FullScreenCallOverlay(
     callState: ActiveCallUiState,
     inCallMessages: List<ChatMessage>,
     viewModel: AppViewModel,
-    onRequestEnterOsPip: () -> Unit
+    onRequestEnterOsPip: () -> Unit,
+    locked: Boolean = false
 ) {
     val context = LocalContext.current
     val coordinator = viewModel.callCoordinator
@@ -311,7 +312,7 @@ fun FullScreenCallOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
+                    if (!locked) IconButton(
                         onClick = { coordinator.setMinimizedInApp(true) },
                         modifier = Modifier
                             .clip(CircleShape)
@@ -359,7 +360,7 @@ fun FullScreenCallOverlay(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (callState.phase == CallPhase.ACTIVE &&
+                    if (!locked && callState.phase == CallPhase.ACTIVE &&
                         (callState.kind == CallKind.VIDEO || callState.isCameraEnabled)
                     ) {
                         IconButton(
@@ -377,7 +378,7 @@ fun FullScreenCallOverlay(
                         }
                     }
 
-                    IconButton(
+                    if (!locked && callState.phase == CallPhase.ACTIVE) IconButton(
                         onClick = { showQualitySheet = true },
                         modifier = Modifier
                             .clip(CircleShape)
@@ -461,6 +462,7 @@ fun FullScreenCallOverlay(
                             }
                         }
                     },
+                    locked = locked,
                     onOpenInCallChat = { coordinator.setShowInCallChatSheet(true) },
                     onHangUp = { coordinator.declineOrHangUpCall() }
                 )
@@ -669,7 +671,8 @@ internal fun ActiveCallControlDock(
     onToggleScreenShare: () -> Unit,
     onToggleSecure: () -> Unit,
     onOpenInCallChat: () -> Unit,
-    onHangUp: () -> Unit
+    onHangUp: () -> Unit,
+    locked: Boolean = false
 ) {
     var expanded by remember(callState.callId) { mutableStateOf(false) }
     val dark = Color(0xFF192627)
@@ -682,7 +685,7 @@ internal fun ActiveCallControlDock(
     Surface(color = dark.copy(alpha = 0.97f), shape = RoundedCornerShape(32.dp),
         modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 8.dp, vertical = 12.dp)) {
-            AnimatedVisibility(visible = expanded) {
+            AnimatedVisibility(visible = expanded && !locked) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                         RoundCallControlButton(Icons.AutoMirrored.Filled.Chat, "Open In-Call Chat", normal, Color.White,
@@ -727,7 +730,7 @@ internal fun ActiveCallControlDock(
                         if (mic) "Mute Microphone" else "Unmute Microphone",
                         if (mic) normal else Color.White, if (mic) Color.White else dark,
                         onToggleMic, "call_toggle_mic_btn", size)
-                    RoundCallControlButton(if (expanded) Icons.Default.KeyboardArrowDown else Icons.Default.MoreHoriz,
+                    if (!locked) RoundCallControlButton(if (expanded) Icons.Default.KeyboardArrowDown else Icons.Default.MoreHoriz,
                         if (expanded) "Hide options" else "More options",
                         if (expanded || sharing) Color.White else normal, if (expanded || sharing) dark else Color.White,
                         { expanded = !expanded }, "call_more_btn", size)

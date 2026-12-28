@@ -209,11 +209,17 @@ class CallCoordinator(
                 try {
                     val record = apiClient.fetchCallRecord(callId)
                     onCallRecordUpdated(record)
-                    if (peerLookupProvider == null && record.status == CallRecordStatus.RINGING) {
+                    if (record.status == CallRecordStatus.RINGING && _uiState.value.peer.name == "Contact" &&
+                        _uiState.value.callId == callId) {
                         val peer = runCatching { apiClient.fetchInbox() }.getOrNull()?.chats
                             ?.firstOrNull { it.id == record.conversation }?.peer
                         if (peer != null && _uiState.value.callId == callId) {
                             _uiState.update { it.copy(peer = peer) }
+                            if (_uiState.value.phase == CallPhase.INCOMING_RINGING) {
+                                SystemNotificationAndFcmManager.showOngoingOrIncomingCallNotification(
+                                    appContext, _uiState.value, isIncoming = true, updateOnly = true
+                                )
+                            }
                         }
                     }
                     return@launch

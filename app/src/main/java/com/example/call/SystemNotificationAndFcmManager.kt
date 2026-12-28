@@ -141,7 +141,7 @@ object SystemNotificationAndFcmManager {
         ).apply {
             description = context.getString(R.string.notif_channel_calls_desc)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-            setBypassDnd(true)
+            enableVibration(true)
         }
         val msgChannel = NotificationChannel(
             CHANNEL_MESSAGES,
@@ -174,7 +174,8 @@ object SystemNotificationAndFcmManager {
     fun buildCallNotification(
         context: Context,
         state: ActiveCallUiState,
-        isIncoming: Boolean
+        isIncoming: Boolean,
+        updateOnly: Boolean = false
     ): Notification {
         ensureChannelsCreated(context)
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
@@ -235,7 +236,7 @@ object SystemNotificationAndFcmManager {
             .setAutoCancel(false)
             .setContentIntent(contentPendingIntent)
 
-        if (isIncoming && canUseFullScreenIntent(context)) {
+        if (isIncoming && !updateOnly && canUseFullScreenIntent(context)) {
             builder.setFullScreenIntent(contentPendingIntent, true)
         }
 
@@ -264,12 +265,14 @@ object SystemNotificationAndFcmManager {
     fun showOngoingOrIncomingCallNotification(
         context: Context,
         state: ActiveCallUiState,
-        isIncoming: Boolean
+        isIncoming: Boolean,
+        updateOnly: Boolean = false
     ): Notification {
         val notification = buildCallNotification(
             context = context,
             state = state,
-            isIncoming = isIncoming
+            isIncoming = isIncoming,
+            updateOnly = updateOnly
         )
         val hasPostNotifPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(

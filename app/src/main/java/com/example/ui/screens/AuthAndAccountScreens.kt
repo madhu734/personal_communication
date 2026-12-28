@@ -701,6 +701,15 @@ fun AccountAndDiagnosticsScreen(
             }
         }
 
+        if (Build.VERSION.SDK_INT >= 34 && areNotificationsEnabled &&
+            !com.example.call.SystemNotificationAndFcmManager.canUseFullScreenIntent(context)) {
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                val intent = android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                    android.net.Uri.parse("package:" + context.packageName))
+                runCatching { context.startActivity(intent) }.onFailure { openAppNotificationSettings(context) }
+            }) { Text("Allow full-screen calls on the lock screen") }
+        }
+
         // Dynamic Notification Permission Card: ONLY shown when notifications are disabled/denied
         if (!areNotificationsEnabled) {
             Card(

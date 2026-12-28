@@ -588,8 +588,13 @@ class MessageDeletionTest {
             composeRule.onNodeWithTag("message_bubble_m_reply")
                 .performTouchInput { longClick() }
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("action_delete_for_me").assertIsDisplayed()
-            composeRule.onNodeWithTag("action_delete_for_everyone").assertIsDisplayed()
+            composeRule.onNodeWithTag("selection_count").assertIsDisplayed()
+            composeRule.onNodeWithTag("select_m_orig_deleted").performClick()
+            composeRule.onNodeWithText("2 selected").assertIsDisplayed()
+            composeRule.onNodeWithTag("select_m_orig_deleted").performClick()
+            composeRule.onNodeWithTag("delete_selected").performClick()
+            composeRule.onNodeWithText("Delete for me").assertIsDisplayed()
+            composeRule.onNodeWithText("Delete for everyone").assertIsDisplayed()
             Unit
         }
 

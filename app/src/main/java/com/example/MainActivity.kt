@@ -99,9 +99,43 @@ class MainActivity : FragmentActivity() {
 
     private val viewModel: AppViewModel by viewModels()
 
+    private var locked by mutableStateOf(true)
+    private fun checkDeviceLock() {
+        locked = (getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isKeyguardLocked
+    }
+    private val lockEvents = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) locked = true else checkDeviceLock()
+        }
+    }
+    private fun callWindow(phase: CallPhase) {
+        val visible = phase != CallPhase.IDLE && phase != CallPhase.ENDED
+        val ringing = phase == CallPhase.INCOMING_RINGING
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(visible)
+            setTurnScreenOn(ringing)
+        } else {
+            val show = android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+            val wake = android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (visible) window.addFlags(show) else window.clearFlags(show)
+            if (ringing) window.addFlags(wake) else window.clearFlags(wake)
+        }
+    }
+    override fun onDestroy() {
+        unregisterReceiver(lockEvents)
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        checkDeviceLock()
+        androidx.core.content.ContextCompat.registerReceiver(this, lockEvents,
+            android.content.IntentFilter(Intent.ACTION_USER_PRESENT).apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        callWindow(viewModel.callCoordinator.uiState.value.phase)
         handleIncomingIntent(intent)
 
         setContent {
@@ -109,8 +143,12 @@ class MainActivity : FragmentActivity() {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val callState by viewModel.callCoordinator.uiState.collectAsStateWithLifecycle()
 
-                LaunchedEffect(callState.secureBy, callState.phase) {
-                    if (callState.secureBy.isNotBlank() && callState.phase != CallPhase.ENDED && callState.phase != CallPhase.IDLE) {
+                LaunchedEffect(callState.phase, locked) {
+                    callWindow(callState.phase)
+                    updatePipParams()
+                }
+                LaunchedEffect(callState.secureBy, callState.phase, locked) {
+                    if (locked || (callState.secureBy.isNotBlank() && callState.phase != CallPhase.ENDED && callState.phase != CallPhase.IDLE)) {
                         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
                     } else {
                         window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
@@ -123,7 +161,17 @@ class MainActivity : FragmentActivity() {
                 }
 
                 // If the Activity is currently in OS Picture-in-Picture mode, show only the clean remote video surface
-                if (callState.isInPipMode && callState.phase != CallPhase.IDLE) {
+                if (locked) {
+                    // Keep all inbox and chat UI out of the locked window.
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                        if (callState.phase != CallPhase.IDLE && callState.phase != CallPhase.ENDED) {
+                            FullScreenCallOverlay(
+                                callState.copy(showInCallChatSheet = false, isMinimizedInApp = false),
+                                emptyList(), viewModel, {}, locked = true
+                            )
+                        }
+                    }
+                } else if (callState.isInPipMode && callState.phase != CallPhase.IDLE) {
                     OsPipCallSurface(callState = callState, viewModel = viewModel)
                 } else {
                     EasyCommunicationRootContent(
@@ -139,6 +187,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        checkDeviceLock()
         viewModel.checkBiometricLockStateOnResume()
         viewModel.setAppInForeground(true)
     }
@@ -151,6 +200,8 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        checkDeviceLock()
+        callWindow(viewModel.callCoordinator.uiState.value.phase)
         handleIncomingIntent(intent)
     }
 
@@ -168,7 +219,7 @@ class MainActivity : FragmentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         val callState = viewModel.callCoordinator.uiState.value
-        val eligibleForVideoPip = callState.phase == CallPhase.ACTIVE &&
+        val eligibleForVideoPip = !locked && callState.phase == CallPhase.ACTIVE &&
             (callState.kind == CallKind.VIDEO || callState.isCameraEnabled)
         if (eligibleForVideoPip) {
             enterOsPipIfEligible()
@@ -185,7 +236,7 @@ class MainActivity : FragmentActivity() {
 
     private fun updatePipParams(): PictureInPictureParams? {
         val callState = viewModel.callCoordinator.uiState.value
-        val eligible = callState.phase == CallPhase.ACTIVE &&
+        val eligible = !locked && callState.phase == CallPhase.ACTIVE &&
             (callState.kind == CallKind.VIDEO || callState.isCameraEnabled)
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))

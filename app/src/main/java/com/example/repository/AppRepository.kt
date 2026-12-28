@@ -1845,6 +1845,70 @@ class AppViewModel internal constructor(
         )
     }
 
+    /** Perform in timeline order. Reuse a unique ID per message and destination on retry. */
+    internal fun applyMessageBatch(
+        source: String,
+        tasks: List<MessageTask>,
+        onProgress: (Int) -> Unit,
+        complete: (List<MessageTask>) -> Unit
+    ) {
+        val owner = _uiState.value.currentUser?.id ?: return complete(emptyList())
+        if (batchInProgress || tasks.isEmpty()) return complete(tasks)
+        batchInProgress = true
+        viewModelScope.launch {
+            val left = mutableListOf<MessageTask>()
+            var sent = 0
+            var unavailable = 0
+            try {
+                for ((index, task) in tasks.withIndex()) {
+                    val state = _uiState.value
+                    if (state.currentUser?.id != owner) return@launch
+                    val msg = state.messagesByConversation[source]?.find { it.id == task.messageId }
+                    if (msg == null || !task.allowed(msg, owner) ||
+                        (task.action == MessageAction.FORWARD && state.chats.none { it.id == task.target })) {
+                        unavailable++
+                        continue
+                    }
+                    try {
+                        when (task.action) {
+                            MessageAction.FORWARD -> apiClient.forwardMedia(msg.id, task.target, task.nonce)
+                            MessageAction.HIDE -> {
+                                apiClient.deleteMessageForMe(msg.id)
+                                if (_uiState.value.currentUser?.id == owner) applyMessageHideLocally(msg.id, source)
+                            }
+                            MessageAction.REMOVE -> {
+                                val deleted = apiClient.deleteMessageForEveryone(msg.id)
+                                if (_uiState.value.currentUser?.id == owner) {
+                                    applyDeletedForEveryoneLocally(deleted.normalizedForDeletedState())
+                                }
+                            }
+                        }
+                        sent++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        left.add(task)
+                        if (e is IOException || (e is ApiException && e.statusCode in listOf(401, 403, 429))) {
+                            left.addAll(tasks.drop(index + 1))
+                            break
+                        }
+                    }
+                    onProgress(index + 1)
+                }
+                if (_uiState.value.currentUser?.id != owner) return@launch
+                if (sent > 0) refreshAllAuthenticatedData()
+                val action = if (tasks.first().action == MessageAction.FORWARD) "forwarded" else "deleted"
+                val detail = if (unavailable == 0) "" else " · $unavailable unavailable"
+                _uiState.update { it.copy(bannerMessage = "$sent $action$detail") }
+                complete(left)
+            } finally {
+                batchInProgress = false
+            }
+        }
+    }
+
+    private var batchInProgress = false
+
     fun forwardMedia(message: ChatMessage, destination: ChatSummary, nonce: String) {
         if (message.viewOnce || message.isDeleted || message.attachment.isBlank()) return
         val user = _uiState.value.currentUser ?: return

@@ -39,6 +39,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.repository.canSelect
+import com.example.model.parsePocketBaseInstantMillis
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -117,7 +125,7 @@ import com.example.ui.theme.CoralHangup
 import com.example.ui.theme.OnlineGreen
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatDetailScreen(
     conversationId: String,
@@ -136,6 +144,23 @@ fun ChatDetailScreen(
     val reactions = uiState.reactionsByConversation[conversationId].orEmpty()
     val ownUserId = uiState.currentUser?.id.orEmpty()
 
+    val selection = remember(conversationId, ownUserId) { MessageSelection() }
+    val chosen = remember(messages, selection.ids) { messages.filter { it.id in selection.ids } }
+    val selecting = chosen.isNotEmpty() || selection.busy
+    val byId = remember(messages) { messages.associateBy { it.id } }
+    val reactionsById = remember(reactions) { reactions.groupBy { it.message } }
+    val scope = rememberCoroutineScope()
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(selecting) {
+        if (selecting) {
+            keyboard?.hide()
+            focus.clearFocus()
+        }
+    }
+    LaunchedEffect(messages) {
+        if (!selection.busy) selection.ids = selection.ids.intersect(byId.keys)
+    }
     var composerText by rememberSaveable(conversationId) { mutableStateOf("") }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var selectedMessageKeyForActions by remember { mutableStateOf<String?>(null) }
@@ -191,12 +216,11 @@ fun ChatDetailScreen(
         val lastIndex = messages.lastIndex + (if (messages.size >= 30) 1 else 0) +
             (if (chat.peerTyping) 1 else 0)
         if (firstLoad) listState.scrollToItem(lastIndex)
-        else if (wasAtEnd || ownNewMessage) listState.animateScrollToItem(lastIndex)
+        else if (!selecting && (wasAtEnd || ownNewMessage)) listState.animateScrollToItem(lastIndex)
     }
 
     var pickedUri by rememberSaveable(conversationId) { mutableStateOf<String?>(null) }
     var once by rememberSaveable(conversationId) { mutableStateOf(false) }
-    var forwardId by rememberSaveable(conversationId) { mutableStateOf<String?>(null) }
     var savingId by rememberSaveable(conversationId) { mutableStateOf<String?>(null) }
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val message = messages.firstOrNull { it.id == savingId && !it.isDeleted && !it.viewOnce }
@@ -204,29 +228,6 @@ fun ChatDetailScreen(
         if (message != null && result.resultCode == android.app.Activity.RESULT_OK) {
             result.data?.data?.let { viewModel.saveMedia(message, it) }
         }
-    }
-    messages.firstOrNull { it.id == forwardId && !it.isDeleted && !it.viewOnce }?.let { original ->
-        val nonce = rememberSaveable(original.id) { java.util.UUID.randomUUID().toString() }
-        val destinations = uiState.chats.filterNot { it.id == conversationId }
-        AlertDialog(
-            onDismissRequest = { forwardId = null },
-            title = { Text("Forward to") },
-            text = {
-                if (destinations.isEmpty()) Text("Start another chat to forward this attachment.")
-                else LazyColumn {
-                    items(destinations, key = { it.id }) { destination ->
-                        TextButton(
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = {
-                                forwardId = null
-                                viewModel.forwardMedia(original, destination, nonce)
-                            }
-                        ) { Text(destination.peer.name) }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { forwardId = null }) { Text("Cancel") } }
-        )
     }
     pickedUri?.let { value ->
         val uri = Uri.parse(value)
@@ -344,7 +345,8 @@ fun ChatDetailScreen(
                 },
                 onForward = {
                     selectedMessageKeyForActions = null
-                    forwardId = activeActionTarget.id
+                    selection.ids = setOf(activeActionTarget.id)
+                    selection.dialog = "forward"
                 },
                 onDeleteForMe = {
                     viewModel.deleteMessageForMe(activeActionTarget)
@@ -404,8 +406,13 @@ fun ChatDetailScreen(
             .imePadding()
             .navigationBarsPadding()
     ) {
-        // Chat Header Bar
-        TopAppBar(
+        if (selecting) {
+            MessageSelectionBar(selection, chosen, uiState.chats, conversationId, ownUserId,
+                onReply = { viewModel.setReplyTarget(it) },
+                submit = { tasks, progress, finished ->
+                    viewModel.applyMessageBatch(conversationId, tasks, progress, finished)
+                })
+        } else TopAppBar(
             windowInsets = WindowInsets.statusBars,
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.surface
@@ -578,15 +585,12 @@ fun ChatDetailScreen(
             }
         }
 
-        // Messages List
+        Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.24f))) {
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .testTag("chat_messages_list")
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.fillMaxSize().testTag("chat_messages_list")
         ) {
             if (messages.size >= 30) {
                 item {
@@ -601,15 +605,33 @@ fun ChatDetailScreen(
                 }
             }
 
-            items(messages, key = { it.id.ifBlank { it.clientMessageId } }) { msg ->
+            itemsIndexed(messages, key = { _, m -> m.id.ifBlank { m.clientMessageId } }) { index, msg ->
+                val day = remember(msg.created) { chatDay(msg.created) }
+                val previous = messages.getOrNull(index - 1)
+                val dayChanged = day != null && (previous == null || chatDay(previous.created) != day)
+                if (dayChanged) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
+                            Text(dayLabel(day!!), Modifier.padding(vertical = 5.dp, horizontal = 13.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
                 val isOwn = msg.sender == ownUserId
-                val msgReactions = reactions.filter { it.message == msg.id }
+                val msgReactions = reactionsById[msg.id].orEmpty()
                 val repliedMsg = msg.replyTo.takeIf { it.isNotBlank() }?.let { replyId ->
-                    messages.firstOrNull { it.id == replyId }
+                    byId[replyId]
                 }
 
+                val picked = msg.id in selection.ids
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(
+                    if (picked) MaterialTheme.colorScheme.primary.copy(alpha = 0.17f)
+                    else androidx.compose.ui.graphics.Color.Transparent
+                ).padding(top = if (!dayChanged && previous?.sender != msg.sender) 6.dp else 0.dp)) {
+                Box(Modifier.padding(start = if (selecting) 34.dp else 0.dp)) {
                 MessageBubbleItem(
                     message = msg,
+                    onSelect = { selection.toggle(msg) },
                     isOwnMessage = isOwn,
                     repliedMessage = repliedMsg,
                     reactions = msgReactions,
@@ -627,6 +649,20 @@ fun ChatDetailScreen(
                     onPlayVoiceNote = { viewModel.togglePlayVoiceMessage(msg) },
                     onRetryFailed = { viewModel.retryFailedMessage(msg) }
                 )
+                }
+                if (selecting && msg.canSelect()) {
+                    Box(Modifier.matchParentSize().combinedClickable(
+                        enabled = !selection.busy,
+                        onClick = { selection.toggle(msg) },
+                        onLongClick = { selection.toggle(msg) }
+                    ).testTag("select_${msg.id}")) {
+                        Icon(if (picked) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                            if (picked) "Deselect message" else "Select message",
+                            tint = if (picked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.CenterStart).padding(start = 4.dp).size(24.dp))
+                    }
+                }
+                }
             }
 
             if (chat.peerTyping) {
@@ -636,6 +672,15 @@ fun ChatDetailScreen(
             }
         }
 
+        if (!selecting && listState.canScrollForward && !listState.isScrollInProgress) {
+            androidx.compose.material3.SmallFloatingActionButton(
+                onClick = { scope.launch { listState.animateScrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) } },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                containerColor = MaterialTheme.colorScheme.surface
+            ) { Icon(Icons.Default.KeyboardArrowDown, "Jump to latest message") }
+        }
+        }
+        if (!selecting || uiState.isRecordingVoiceNote) {
         // Reply or Edit Context Banner
         val replyTarget = uiState.replyTargetMessage
         val editingTarget = uiState.editingMessage
@@ -823,7 +868,17 @@ fun ChatDetailScreen(
                 }
             }
         }
+        }
     }
+}
+
+private fun chatDay(raw: String): java.time.LocalDate? = parsePocketBaseInstantMillis(raw).takeIf { it > 0 }
+    ?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
+
+private fun dayLabel(day: java.time.LocalDate): String = when (day) {
+    java.time.LocalDate.now() -> "Today"
+    java.time.LocalDate.now().minusDays(1) -> "Yesterday"
+    else -> day.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy"))
 }
 
 @Composable
@@ -916,6 +971,7 @@ private fun MessageBubbleItem(
     ownUserId: String,
     isPlayingAudio: Boolean,
     apiClient: PocketBaseApiClient,
+    onSelect: () -> Unit,
     onLongPressOrAction: () -> Unit,
     onToggleReaction: (String) -> Unit,
     onPlayVoiceNote: () -> Unit,
@@ -954,7 +1010,7 @@ private fun MessageBubbleItem(
                     onClick = { onLongPressOrAction() },
                     onLongClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongPressOrAction()
+                        onSelect()
                     }
                 )
                 .then(
@@ -1021,7 +1077,7 @@ private fun MessageBubbleItem(
                                 OutlinedButton(onClick = { viewing = true }) { Text("Open once · $label") }
                             }
                         } else {
-                            ProtectedMessageMediaPreview(apiClient, message, onLongPressOrAction)
+                            ProtectedMessageMediaPreview(apiClient, message, onSelect)
                         }
                         if (!message.id.startsWith("local_")) {
                             TextButton(onClick = onLongPressOrAction) { Text("Media options") }
@@ -1035,7 +1091,7 @@ private fun MessageBubbleItem(
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(onClick = onPlayVoiceNote)
+                                .combinedClickable(onClick = onPlayVoiceNote, onLongClick = onSelect)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1302,10 +1358,10 @@ internal fun MessageActionAndReactionSheet(
             }
         }
 
-        if (isSaved && !message.viewOnce && !message.isDeleted && message.attachment.isNotBlank() &&
-            (message.kind == MessageKind.IMAGE || message.kind == MessageKind.VIDEO)) {
+        if (isSaved && !message.viewOnce && !message.isDeleted) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = onSave, modifier = Modifier.weight(1f)) { Text("Save") }
+                if (message.kind == MessageKind.IMAGE || message.kind == MessageKind.VIDEO)
+                    OutlinedButton(onClick = onSave, modifier = Modifier.weight(1f)) { Text("Save") }
                 OutlinedButton(onClick = onForward, modifier = Modifier.weight(1f)) { Text("Forward") }
             }
         }
