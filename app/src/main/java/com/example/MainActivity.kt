@@ -155,6 +155,10 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        val callId = intent?.getStringExtra(SystemNotificationAndFcmManager.EXTRA_CALL_ID)
+        if (!callId.isNullOrBlank() && callId == viewModel.callCoordinator.uiState.value.callId) {
+            viewModel.callCoordinator.setMinimizedInApp(false)
+        }
         val convId = intent?.getStringExtra(SystemNotificationAndFcmManager.EXTRA_CONVERSATION_ID)
         if (!convId.isNullOrBlank()) {
             viewModel.openConversation(convId)

@@ -61,6 +61,12 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".call.CallAnswerActivity" android:exported="false"
+            android:showWhenLocked="true" android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service android:name=".call.NotificationWork" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Notification Mute Duration Picker Modal Activity -->
         <activity
             android:name=".call.MutePickerDialogActivity"

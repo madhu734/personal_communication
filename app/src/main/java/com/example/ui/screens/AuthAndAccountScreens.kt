@@ -109,14 +109,15 @@ fun AuthScreen(
     var authMode by rememberSaveable { mutableStateOf(AuthMode.SIGN_IN) }
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var passwordConfirm by rememberSaveable { mutableStateOf("") }
-    var showPassword by rememberSaveable { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var passwordConfirm by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var showForgotPasswordDialog by rememberSaveable { mutableStateOf(false) }
 
     if (showForgotPasswordDialog) {
         ForgotPasswordDialog(
-            initialEmail = email,
+            initialEmail = email.trim(),
+            feedback = uiState.errorMessage ?: uiState.bannerMessage,
             isLoading = uiState.isLoading,
             onDismiss = { showForgotPasswordDialog = false },
             onRequestOtpCode = { targetEmail ->
@@ -132,7 +133,6 @@ fun AuthScreen(
                     newPassword = newPass,
                     newPasswordConfirm = newPassConfirm
                 )
-                showForgotPasswordDialog = false
             }
         )
     }
@@ -200,7 +200,7 @@ fun AuthScreen(
                         label = { Text("Email") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("auth_email_input")
@@ -212,6 +212,7 @@ fun AuthScreen(
                         label = { Text("Password") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                         visualTransformation = if (showPassword) VisualTransformation.None
                         else PasswordVisualTransformation(),
                         trailingIcon = {
@@ -235,6 +236,7 @@ fun AuthScreen(
                             label = { Text("Confirm Password") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                             visualTransformation = if (showPassword) VisualTransformation.None
                             else PasswordVisualTransformation(),
                             modifier = Modifier
@@ -246,7 +248,7 @@ fun AuthScreen(
                     if (authMode == AuthMode.SIGN_IN) {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             TextButton(
-                                onClick = { showForgotPasswordDialog = true },
+                                onClick = { viewModel.clearBannerAndError(); showForgotPasswordDialog = true },
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
                                     .testTag("forgot_password_button")
@@ -315,6 +317,7 @@ fun AuthScreen(
 @Composable
 private fun ForgotPasswordDialog(
     initialEmail: String,
+    feedback: String?,
     isLoading: Boolean,
     onDismiss: () -> Unit,
     onRequestOtpCode: (String) -> Unit,
@@ -322,15 +325,16 @@ private fun ForgotPasswordDialog(
     onConfirmReset: (String, String, String, String) -> Unit
 ) {
     var email by rememberSaveable { mutableStateOf(initialEmail) }
-    var code by rememberSaveable { mutableStateOf("") }
-    var newPassword by rememberSaveable { mutableStateOf("") }
-    var newPasswordConfirm by rememberSaveable { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var newPasswordConfirm by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Reset Password") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                feedback?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 Text(
                     text = "Enter your account email to receive a 6-digit recovery code or a password reset link.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -341,7 +345,7 @@ private fun ForgotPasswordDialog(
                     onValueChange = { email = it },
                     label = { Text("Email") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
@@ -365,7 +369,7 @@ private fun ForgotPasswordDialog(
                 }
                 OutlinedTextField(
                     value = code,
-                    onValueChange = { code = it.take(6) },
+                    onValueChange = { code = it.mapNotNull { c -> c.digitToIntOrNull() }.take(6).joinToString("") },
                     label = { Text("6-Digit Code") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -378,6 +382,7 @@ private fun ForgotPasswordDialog(
                     onValueChange = { newPassword = it },
                     label = { Text("New Password (8+ chars)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -386,6 +391,7 @@ private fun ForgotPasswordDialog(
                     onValueChange = { newPasswordConfirm = it },
                     label = { Text("Confirm New Password") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -396,7 +402,7 @@ private fun ForgotPasswordDialog(
                 onClick = {
                     onConfirmReset(email, code, newPassword, newPasswordConfirm)
                 },
-                enabled = email.isNotBlank() && code.trim().length == 6 && newPassword.length >= 8
+                enabled = !isLoading && email.isNotBlank() && code.length == 6 && newPassword.length >= 8
             ) {
                 Text("Reset Password")
             }
@@ -970,7 +976,7 @@ private fun ChangePasswordDialog(
     onDismiss: () -> Unit,
     onSubmit: (String, String) -> Unit
 ) {
-    var newPassword by rememberSaveable { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
     var confirmPassword by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1033,7 +1039,7 @@ private fun ChangeEmailDialog(
                     onValueChange = { newEmail = it },
                     label = { Text("New Email Address") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth()
                 )
             }

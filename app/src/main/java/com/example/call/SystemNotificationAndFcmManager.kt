@@ -73,6 +73,8 @@ object SystemNotificationAndFcmManager {
     const val CHANNEL_CALLS = "apun_ka_calls_high_v1"
     const val CHANNEL_MESSAGES = "apun_ka_messages_v1"
     const val CALL_NOTIFICATION_ID = 9001
+    const val RING_NOTIFICATION_ID = 9002
+    const val CHANNEL_ONGOING = "easy_active_calls_v1"
 
     const val KEY_TEXT_REPLY = "key_direct_reply_text"
     const val ACTION_DIRECT_REPLY = "me.tmadhu.mandychat.ACTION_DIRECT_REPLY"
@@ -150,6 +152,13 @@ object SystemNotificationAndFcmManager {
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         }
         nm.createNotificationChannel(callChannel)
+        nm.createNotificationChannel(NotificationChannel(
+            CHANNEL_ONGOING, "Calls in progress", NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        })
         nm.createNotificationChannel(msgChannel)
     }
 
@@ -179,13 +188,14 @@ object SystemNotificationAndFcmManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val answerIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+        val answerIntent = Intent(context, CallAnswerActivity::class.java).apply {
+            putExtra("video", state.kind == CallKind.VIDEO)
             action = ACTION_CALL_ANSWER
             putExtra(EXTRA_CALL_ID, state.callId)
         }
-        val answerPending = PendingIntent.getBroadcast(
+        val answerPending = PendingIntent.getActivity(
             context,
-            101,
+            101 + state.callId.hashCode(),
             answerIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -196,25 +206,28 @@ object SystemNotificationAndFcmManager {
         }
         val declinePending = PendingIntent.getBroadcast(
             context,
-            102,
+            102 + state.callId.hashCode(),
             declineIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val publicFallback = NotificationCompat.Builder(context, CHANNEL_CALLS)
+        val channel = if (isIncoming) CHANNEL_CALLS else CHANNEL_ONGOING
+        val publicFallback = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("Easy Communication")
             .setContentText(if (isIncoming) "Incoming call" else "Ongoing call")
             .build()
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_CALLS)
+        val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(state.peer.name.ifBlank { "Call" })
             .setContentText(
                 if (isIncoming) "Incoming ${state.kind.wireName} call"
                 else "Ongoing ${state.kind.wireName} call"
             )
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setPriority(if (isIncoming) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_LOW)
+            .setOnlyAlertOnce(true)
+            .apply { if (isIncoming) setTimeoutAfter(48_000L) else setSilent(true) }
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicFallback)
@@ -229,7 +242,7 @@ object SystemNotificationAndFcmManager {
         if (isIncoming) {
             builder.addAction(
                 R.drawable.ic_launcher_foreground,
-                context.getString(R.string.action_answer),
+                if (state.kind == CallKind.VIDEO) "Answer video" else "Answer audio",
                 answerPending
             )
             builder.addAction(
@@ -265,7 +278,8 @@ object SystemNotificationAndFcmManager {
             ) == PackageManager.PERMISSION_GRANTED
         if (hasPostNotifPerm) {
             try {
-                NotificationManagerCompat.from(context).notify(CALL_NOTIFICATION_ID, notification)
+                if (!isIncoming) dismissIncoming(context)
+                NotificationManagerCompat.from(context).notify(if (isIncoming) RING_NOTIFICATION_ID else CALL_NOTIFICATION_ID, notification)
             } catch (_: SecurityException) {
             } catch (_: Throwable) {
             }
@@ -273,7 +287,12 @@ object SystemNotificationAndFcmManager {
         return notification
     }
 
+    fun dismissIncoming(context: Context) {
+        runCatching { NotificationManagerCompat.from(context).cancel(RING_NOTIFICATION_ID) }
+    }
+
     fun cancelCallNotification(context: Context) {
+        dismissIncoming(context)
         try {
             NotificationManagerCompat.from(context).cancel(CALL_NOTIFICATION_ID)
         } catch (_: Exception) {
@@ -533,7 +552,7 @@ class EasyCommunicationMessagingService : FirebaseMessagingService() {
         if (store.getAuthToken().isBlank() || user == null) return
 
         val expiresMs = WatermarkCursorUtils.parseInstantMillis(expiresAt)
-        if (expiresMs > 0L && expiresMs <= System.currentTimeMillis()) {
+        if (event == "incoming_call" && expiresMs > 0L && expiresMs <= System.currentTimeMillis()) {
             // Discard expired push event
             return
         }
@@ -641,54 +660,23 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val callIdFromIntent = intent.getStringExtra(SystemNotificationAndFcmManager.EXTRA_CALL_ID).orEmpty()
 
         when (action) {
-            SystemNotificationAndFcmManager.ACTION_CALL_ANSWER -> {
-                val store = SessionAndMuteStore(appContext)
-                val api = PocketBaseApiClient(store)
-                val coordinator = SystemNotificationAndFcmManager.getOrCreateCallCoordinator(appContext, store, api)
-                if (coordinator.uiState.value.callId.isNotBlank()) {
-                    coordinator.answerIncomingCall(withVideo = false)
-                } else if (callIdFromIntent.isNotBlank()) {
-                    coordinator.restoreAndAnswerCallFromNotification(callIdFromIntent)
-                }
-                // Bring MainActivity to foreground so the user sees the active call screen and mic permission dialog
-                try {
-                    val launchIntent = Intent(appContext, MainActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        if (callIdFromIntent.isNotBlank()) {
-                            putExtra(SystemNotificationAndFcmManager.EXTRA_CALL_ID, callIdFromIntent)
-                        }
-                    }
-                    appContext.startActivity(launchIntent)
-                } catch (_: Exception) {
-                }
-            }
-
             SystemNotificationAndFcmManager.ACTION_CALL_DECLINE,
             SystemNotificationAndFcmManager.ACTION_CALL_END -> {
                 val store = SessionAndMuteStore(appContext)
                 val api = PocketBaseApiClient(store)
                 val coordinator = SystemNotificationAndFcmManager.getOrCreateCallCoordinator(appContext, store, api)
-                if (coordinator.uiState.value.callId.isNotBlank()) {
+                val current = coordinator.uiState.value
+                if (callIdFromIntent.isBlank()) return
+                if (current.callId.isNotBlank()) {
+                    if (current.callId != callIdFromIntent || current.phase == CallPhase.ENDED) return
+                    if (action == SystemNotificationAndFcmManager.ACTION_CALL_DECLINE &&
+                        current.phase != CallPhase.INCOMING_RINGING) return
                     coordinator.declineOrHangUpCall()
                 } else {
                     SystemNotificationAndFcmManager.cancelCallNotification(appContext)
                     CallForegroundService.stop(appContext)
                     if (callIdFromIntent.isNotBlank() && store.getAuthToken().isNotBlank()) {
-                        val pendingResult = goAsync()
-                        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                            try {
-                                if (action == SystemNotificationAndFcmManager.ACTION_CALL_DECLINE) {
-                                    api.rejectCall(callIdFromIntent)
-                                } else {
-                                    api.endCall(callIdFromIntent)
-                                }
-                            } catch (_: Exception) {
-                            } finally {
-                                pendingResult.finish()
-                            }
-                        }
+                        NotificationWork.enqueue(appContext, Intent(action).putExtra("call", callIdFromIntent))
                     }
                 }
             }
@@ -712,19 +700,15 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         ?: UUID.randomUUID().toString()
 
                 if (replyText.isNotBlank() && conversationId.isNotBlank()) {
-                    val pendingResult = goAsync()
-                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                        try {
-                            submitDirectReply(
-                                context = context.applicationContext,
-                                conversationId = conversationId,
-                                peerName = peerName,
-                                replyText = replyText,
-                                clientMessageId = clientMessageId
-                            )
-                        } finally {
-                            pendingResult.finish()
-                        }
+                    val work = Intent(action).putExtra("id", clientMessageId)
+                        .putExtra("conversation", conversationId).putExtra("peer", peerName)
+                        .putExtra("text", replyText)
+                    if (!NotificationWork.enqueue(appContext, work)) {
+                        SystemNotificationAndFcmManager.showConversationMessageNotification(
+                            context = appContext, conversationId = conversationId, peerName = peerName,
+                            senderName = "You (Not sent)", messageText = replyText,
+                            failedReplyText = replyText, failedClientMessageId = clientMessageId
+                        )
                     }
                 }
             }
@@ -742,19 +726,15 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     intent.getStringExtra(SystemNotificationAndFcmManager.EXTRA_CLIENT_MESSAGE_ID).orEmpty()
 
                 if (replyText.isNotBlank() && conversationId.isNotBlank() && clientMessageId.isNotBlank()) {
-                    val pendingResult = goAsync()
-                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                        try {
-                            submitDirectReply(
-                                context = context.applicationContext,
-                                conversationId = conversationId,
-                                peerName = peerName,
-                                replyText = replyText,
-                                clientMessageId = clientMessageId
-                            )
-                        } finally {
-                            pendingResult.finish()
-                        }
+                    val work = Intent(action).putExtra("id", clientMessageId)
+                        .putExtra("conversation", conversationId).putExtra("peer", peerName)
+                        .putExtra("text", replyText)
+                    if (!NotificationWork.enqueue(appContext, work)) {
+                        SystemNotificationAndFcmManager.showConversationMessageNotification(
+                            context = appContext, conversationId = conversationId, peerName = peerName,
+                            senderName = "You (Not sent)", messageText = replyText,
+                            failedReplyText = replyText, failedClientMessageId = clientMessageId
+                        )
                     }
                 }
             }
@@ -771,6 +751,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
         ): Boolean {
             val store = SessionAndMuteStore(context)
             if (store.getAuthToken().isBlank()) return false
+            val owner = store.getUserRecord()?.id ?: return false
             val api = PocketBaseApiClient(store)
             return try {
                 api.sendMessage(
@@ -779,6 +760,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     clientMessageId = clientMessageId,
                     kind = MessageKind.TEXT
                 )
+                if (store.getUserRecord()?.id != owner) return false
                 SystemNotificationAndFcmManager.showConversationMessageNotification(
                     context = context,
                     conversationId = conversationId,
@@ -790,6 +772,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 SystemNotificationAndFcmManager.onDirectReplySentCallback?.invoke(conversationId)
                 true
             } catch (_: Exception) {
+                if (store.getUserRecord()?.id != owner) return false
                 // Keep the exact same client_message_id and expose Retry Reply action on the notification
                 SystemNotificationAndFcmManager.showConversationMessageNotification(
                     context = context,

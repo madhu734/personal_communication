@@ -1,7 +1,7 @@
 name: Verify signed Android release
 on:
   push:
-    branches: [main]
+    branches: [main, ec-calls-120]
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,13 +47,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir dist
-          gradle :app:assembleRelease --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
-          cp app/build/outputs/apk/release/app-release.apk dist/Easy-Communication-universal.apk
           gradle :app:assembleRelease -PphoneArm64 --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
           cp app/build/outputs/apk/release/app-release.apk dist/Easy-Communication-latest.apk
           tools="$ANDROID_HOME/build-tools/36.0.0"
           "$tools/aapt" dump badging dist/Easy-Communication-latest.apk | grep -Fx "native-code: 'arm64-v8a'"
-          "$tools/aapt" dump badging dist/Easy-Communication-universal.apk | grep -E "^native-code:.*'arm64-v8a'.*'x86_64'"
           for apk in dist/*.apk; do
             "$tools/apksigner" verify --print-certs "$apk" | grep -Fx 'Signer #1 certificate SHA-256 digest: 234822a18e80d77bd40cba779b511633386d067efbd29a768e24fd679b533da9'
             "$tools/aapt" dump badging "$apk" | grep -E '^package:|^native-code:|^launchable-activity:'

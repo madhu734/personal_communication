@@ -9,8 +9,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -163,16 +164,21 @@ fun FullScreenCallOverlay(
         if (granted) coordinator.toggleCamera()
     }
 
-    var pendingAnswerWithVideo by remember { mutableStateOf<Boolean?>(null) }
+    var pendingAnswerId by remember { mutableStateOf<String?>(null) }
     val answerPermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        val withVideo = pendingAnswerWithVideo
-        pendingAnswerWithVideo = null
-        if (withVideo != null && permissions[Manifest.permission.RECORD_AUDIO] == true &&
-            (!withVideo || permissions[Manifest.permission.CAMERA] == true)
-        ) {
-            coordinator.answerIncomingCall(withVideo = withVideo)
+        val id = pendingAnswerId
+        pendingAnswerId = null
+        if (id != null && id == callState.callId) {
+            if (permissions[Manifest.permission.RECORD_AUDIO] == true &&
+                (callState.kind != CallKind.VIDEO || permissions[Manifest.permission.CAMERA] == true)) {
+                coordinator.answerIncomingCall(id)
+            } else {
+                android.widget.Toast.makeText(context,
+                    if (callState.kind == CallKind.VIDEO) "Allow camera and microphone to answer a video call."
+                    else "Allow microphone to answer an audio call.", android.widget.Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -297,7 +303,7 @@ fun FullScreenCallOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = { coordinator.setMinimizedInApp(true) },
                         modifier = Modifier
@@ -306,7 +312,7 @@ fun FullScreenCallOverlay(
                             .testTag("minimize_call_in_app_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Minimize,
+                            imageVector = Icons.Default.KeyboardArrowDown,
                             contentDescription = "Minimize Call",
                             tint = Color.White
                         )
@@ -314,17 +320,21 @@ fun FullScreenCallOverlay(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = callState.peer.name.ifBlank { "Contact" },
-                            style = MaterialTheme.typography.titleLarge,
+                            text = if (callState.kind == CallKind.VIDEO || callState.isCameraEnabled) "Video call" else "Audio call",
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium,
                             color = Color.White
                         )
                         Text(
                             text = when (callState.phase) {
-                                CallPhase.ACTIVE -> if (callState.statusBannerText != "Connected")
-                                    callState.statusBannerText
-                                else formatCallDuration(callState.connectedElapsedSeconds) + " • " + callState.videoQuality.label
-                                else -> callState.statusBannerText
+                                CallPhase.ACTIVE -> formatCallDuration(callState.connectedElapsedSeconds)
+                                CallPhase.INCOMING_RINGING -> "Incoming"
+                                CallPhase.OUTGOING_RINGING -> "Calling"
+                                CallPhase.RECONNECTING -> "Reconnecting…"
+                                CallPhase.ENDED -> "Ended"
+                                else -> "Connecting…"
                             },
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelLarge,
                             fontFamily = JetBrainsMonoFontFamily,
                             color = Color(0xFFA7F3D0)
@@ -374,44 +384,25 @@ fun FullScreenCallOverlay(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .padding(horizontal = 12.dp, vertical = 16.dp)
         ) {
             if (callState.phase == CallPhase.INCOMING_RINGING && !callState.isOutgoing) {
                 IncomingCallAnswerDock(
                     isVideoCall = callState.kind == CallKind.VIDEO,
-                    onAnswerAudio = {
-                        val hasAudio = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (hasAudio) {
-                            coordinator.answerIncomingCall(withVideo = false)
+                    onAnswer = {
+                        val required = if (callState.kind == CallKind.VIDEO)
+                            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                        else arrayOf(Manifest.permission.RECORD_AUDIO)
+                        if (required.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) {
+                            coordinator.answerIncomingCall(callState.callId)
                         } else {
-                            pendingAnswerWithVideo = false
-                            answerPermissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                        }
-                    },
-                    onAnswerVideo = {
-                        val hasAudio = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        val hasCam = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.CAMERA
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (hasAudio && hasCam) {
-                            coordinator.answerIncomingCall(withVideo = true)
-                        } else {
-                            pendingAnswerWithVideo = true
-                            answerPermissionsLauncher.launch(
-                                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
-                            )
+                            pendingAnswerId = callState.callId
+                            answerPermissionsLauncher.launch(required)
                         }
                     },
                     onDecline = { coordinator.declineOrHangUpCall() }
                 )
-            } else {
+            } else if (callState.phase != CallPhase.ENDED) {
                 ActiveCallControlDock(
                     callState = callState,
                     onToggleMic = {
@@ -478,7 +469,7 @@ private fun RemoteCallMediaSurface(
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF133829), DeepForestBg),
+                    colors = listOf(Color(0xFF16473F), Color(0xFF081718)),
                     center = Offset(size.width * 0.5f, size.height * 0.4f),
                     radius = size.maxDimension * 0.75f
                 )
@@ -503,12 +494,13 @@ private fun RemoteCallMediaSurface(
                     userId = callState.peer.id,
                     avatarFile = callState.peer.avatar,
                     fallbackName = callState.peer.name.ifBlank { "Contact" },
-                    sizeDp = 104
+                    sizeDp = 124
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
                     text = callState.peer.name.ifBlank { "Contact" },
                     style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.padding(horizontal = 24.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = Color.White
                 )
                 Spacer(modifier = Modifier.height(6.dp))
@@ -517,6 +509,7 @@ private fun RemoteCallMediaSurface(
                         callState.isScreenSharing -> "Screen sharing active"
                         callState.phase == CallPhase.ACTIVE && callState.isFocusMode ->
                             "Tap anywhere to restore controls"
+                        callState.phase == CallPhase.ACTIVE && callState.statusBannerText != "Connected" -> callState.statusBannerText
                         callState.phase == CallPhase.ACTIVE ->
                             "Connected • ${callState.currentEndpoint.name}"
                         else -> callState.statusBannerText
@@ -625,58 +618,34 @@ private fun LocalCameraPreviewCard(
 }
 
 @Composable
-private fun IncomingCallAnswerDock(
+internal fun IncomingCallAnswerDock(
     isVideoCall: Boolean,
-    onAnswerAudio: () -> Unit,
-    onAnswerVideo: () -> Unit,
+    onAnswer: () -> Unit,
     onDecline: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(28.dp),
-        color = ElevatedPineSurface.copy(alpha = 0.95f),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 18.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceAround) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            RoundCallControlButton(Icons.Default.CallEnd, "Decline Call", Color(0xFFE63F50), Color.White,
+                onDecline, "incoming_call_decline_btn", 68)
+            Spacer(Modifier.height(10.dp))
+            Text("Decline", color = Color.White, style = MaterialTheme.typography.titleSmall)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             RoundCallControlButton(
-                icon = Icons.Default.CallEnd,
-                contentDescription = "Decline Call",
-                backgroundColor = CoralHangup,
-                iconTint = Color.White,
-                onClick = onDecline,
-                testTag = "incoming_call_decline_btn"
+                if (isVideoCall) Icons.Default.Videocam else Icons.Default.Call,
+                if (isVideoCall) "Answer Video" else "Answer Audio",
+                Color(0xFF22CF83), Color(0xFF062D23), onAnswer,
+                if (isVideoCall) "incoming_call_answer_video_btn" else "incoming_call_answer_audio_btn", 68
             )
-
-            RoundCallControlButton(
-                icon = Icons.Default.Call,
-                contentDescription = "Answer Audio",
-                backgroundColor = EmeraldPrimaryDark,
-                iconTint = Color(0xFF042F2E),
-                onClick = onAnswerAudio,
-                testTag = "incoming_call_answer_audio_btn"
-            )
-
-            if (isVideoCall) {
-                RoundCallControlButton(
-                    icon = Icons.Default.Videocam,
-                    contentDescription = "Answer Video",
-                    backgroundColor = EmeraldPrimaryDark,
-                    iconTint = Color(0xFF042F2E),
-                    onClick = onAnswerVideo,
-                    testTag = "incoming_call_answer_video_btn"
-                )
-            }
+            Spacer(Modifier.height(10.dp))
+            Text(if (isVideoCall) "Answer video" else "Answer audio",
+                color = Color.White, style = MaterialTheme.typography.titleSmall)
         }
     }
 }
 
 @Composable
-private fun ActiveCallControlDock(
+internal fun ActiveCallControlDock(
     callState: ActiveCallUiState,
     onToggleMic: () -> Unit,
     onToggleCamera: () -> Unit,
@@ -686,96 +655,70 @@ private fun ActiveCallControlDock(
     onOpenInCallChat: () -> Unit,
     onHangUp: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(28.dp),
-        color = ElevatedPineSurface.copy(alpha = 0.94f),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Keep hang-up reachable even when secondary actions need to scroll.
-            Row(
-                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RoundCallControlButton(
-                    icon = if (callState.isMicEnabled) Icons.Default.Mic else Icons.Default.MicOff,
-                    contentDescription = if (callState.isMicEnabled) "Mute Microphone" else "Unmute Microphone",
-                    backgroundColor = if (callState.isMicEnabled) Color.White.copy(alpha = 0.14f)
-                    else Color.White,
-                    iconTint = if (callState.isMicEnabled) Color.White else DeepForestBg,
-                    onClick = onToggleMic,
-                    testTag = "call_toggle_mic_btn"
-                )
-
-                RoundCallControlButton(
-                    icon = if (callState.isCameraEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                    contentDescription = if (callState.isCameraEnabled) "Turn Off Camera" else "Turn On Camera",
-                    backgroundColor = if (callState.isCameraEnabled) EmeraldPrimaryDark
-                    else Color.White.copy(alpha = 0.14f),
-                    iconTint = if (callState.isCameraEnabled) Color(0xFF042F2E) else Color.White,
-                    onClick = onToggleCamera,
-                    testTag = "call_toggle_camera_btn"
-                )
-
-                RoundCallControlButton(
-                    icon = when (callState.currentEndpoint.type) {
-                        AudioEndpointType.BLUETOOTH -> Icons.Default.BluetoothAudio
-                        AudioEndpointType.WIRED_HEADSET -> Icons.Default.Headset
-                        AudioEndpointType.SPEAKER -> Icons.AutoMirrored.Filled.VolumeUp
-                        AudioEndpointType.EARPIECE -> Icons.Default.PhoneInTalk
-                    },
-                    contentDescription = "Select Audio Output (${callState.currentEndpoint.name})",
-                    backgroundColor = Color.White.copy(alpha = 0.14f),
-                    iconTint = Color.White,
-                    onClick = onOpenAudioPicker,
-                    testTag = "call_audio_route_picker_btn"
-                )
-
-                RoundCallControlButton(
-                    icon = if (callState.isScreenSharing) Icons.AutoMirrored.Filled.StopScreenShare
-                    else Icons.AutoMirrored.Filled.ScreenShare,
-                    contentDescription = if (callState.isScreenSharing) "Stop Screen Share" else "Share Screen",
-                    backgroundColor = if (callState.isScreenSharing) EmeraldPrimaryDark
-                    else Color.White.copy(alpha = 0.14f),
-                    iconTint = if (callState.isScreenSharing) Color(0xFF042F2E) else Color.White,
-                    onClick = onToggleScreenShare,
-                    testTag = "call_screen_share_btn"
-                )
-
-                RoundCallControlButton(
-                    icon = if (callState.secureBy.isNotBlank()) Icons.Default.Lock else Icons.Default.LockOpen,
-                    contentDescription = if (callState.secureBy.isNotBlank()) "Secure mode on" else "Secure mode off",
-                    backgroundColor = if (callState.secureBy.isNotBlank()) EmeraldPrimaryDark else Color.White.copy(alpha = 0.14f),
-                    iconTint = Color.White,
-                    onClick = onToggleSecure,
-                    testTag = "call_secure_mode_btn"
-                )
-
-                RoundCallControlButton(
-                    icon = Icons.AutoMirrored.Filled.Chat,
-                    contentDescription = "Open In-Call Chat",
-                    backgroundColor = Color.White.copy(alpha = 0.14f),
-                    iconTint = Color.White,
-                    onClick = onOpenInCallChat,
-                    testTag = "call_open_chat_btn"
-                )
+    var expanded by remember(callState.callId) { mutableStateOf(false) }
+    val dark = Color(0xFF192627)
+    val normal = Color(0xFF354242)
+    val speaker = callState.currentEndpoint.type == AudioEndpointType.SPEAKER
+    val mic = callState.isMicEnabled
+    val camera = callState.isCameraEnabled
+    val secure = callState.secureBy.isNotBlank()
+    val sharing = callState.isScreenSharing
+    Surface(color = dark.copy(alpha = 0.97f), shape = RoundedCornerShape(32.dp),
+        modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 12.dp)) {
+            AnimatedVisibility(visible = expanded) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        RoundCallControlButton(Icons.AutoMirrored.Filled.Chat, "Open In-Call Chat", normal, Color.White,
+                            { expanded = false; onOpenInCallChat() }, "call_open_chat_btn")
+                        Text("Chat", Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        RoundCallControlButton(
+                            if (sharing) Icons.AutoMirrored.Filled.StopScreenShare else Icons.AutoMirrored.Filled.ScreenShare,
+                            if (sharing) "Stop Screen Share" else "Share Screen", if (sharing) Color.White else normal,
+                            if (sharing) dark else Color.White, { expanded = false; onToggleScreenShare() }, "call_screen_share_btn")
+                        Text(if (sharing) "Stop sharing" else "Share screen", Modifier.padding(top = 5.dp),
+                            style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        RoundCallControlButton(if (secure) Icons.Default.Lock else Icons.Default.LockOpen,
+                            if (secure) "Secure mode on" else "Secure mode off", if (secure) Color.White else normal,
+                            if (secure) dark else Color.White, onToggleSecure, "call_secure_mode_btn")
+                        Text(if (secure) "Secure on" else "Secure off", Modifier.padding(top = 5.dp),
+                            style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    }
+                }
             }
-
-            RoundCallControlButton(
-                icon = Icons.Default.CallEnd,
-                contentDescription = "Hang Up Call",
-                backgroundColor = CoralHangup,
-                iconTint = Color.White,
-                onClick = onHangUp,
-                testTag = "call_hang_up_btn"
-            )
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val size = if (maxWidth >= 304.dp) 54 else if (maxWidth >= 240.dp) 48 else (maxWidth.value / 5).toInt()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    RoundCallControlButton(
+                        when (callState.currentEndpoint.type) {
+                            AudioEndpointType.BLUETOOTH -> Icons.Default.BluetoothAudio
+                            AudioEndpointType.WIRED_HEADSET -> Icons.Default.Headset
+                            AudioEndpointType.SPEAKER -> Icons.AutoMirrored.Filled.VolumeUp
+                            AudioEndpointType.EARPIECE -> Icons.Default.PhoneInTalk
+                        }, "Select Audio Output (${callState.currentEndpoint.name})",
+                        if (speaker) Color.White else normal, if (speaker) dark else Color.White,
+                        onOpenAudioPicker, "call_audio_route_picker_btn", size)
+                    RoundCallControlButton(if (camera) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                        if (camera) "Turn Off Camera" else "Turn On Camera",
+                        if (camera) normal else Color.White, if (camera) Color.White else dark,
+                        onToggleCamera, "call_toggle_camera_btn", size)
+                    RoundCallControlButton(if (mic) Icons.Default.Mic else Icons.Default.MicOff,
+                        if (mic) "Mute Microphone" else "Unmute Microphone",
+                        if (mic) normal else Color.White, if (mic) Color.White else dark,
+                        onToggleMic, "call_toggle_mic_btn", size)
+                    RoundCallControlButton(if (expanded) Icons.Default.KeyboardArrowDown else Icons.Default.MoreHoriz,
+                        if (expanded) "Hide options" else "More options",
+                        if (expanded || sharing) Color.White else normal, if (expanded || sharing) dark else Color.White,
+                        { expanded = !expanded }, "call_more_btn", size)
+                    RoundCallControlButton(Icons.Default.CallEnd, "Hang Up Call", Color(0xFFE63F50), Color.White,
+                        onHangUp, "call_hang_up_btn", size)
+                }
+            }
         }
     }
 }

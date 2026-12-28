@@ -115,7 +115,7 @@ class PocketBaseApiClient(
     ): AuthResponse = withContext(Dispatchers.IO) {
         val payload = JSONObject().apply {
             put("name", name.trim())
-            put("email", email.trim())
+            put("email", email.trim().lowercase())
             put("password", password)
             put("passwordConfirm", passwordConfirm)
         }
@@ -146,7 +146,7 @@ class PocketBaseApiClient(
         password: String
     ): AuthResponse = withContext(Dispatchers.IO) {
         val payload = JSONObject().apply {
-            put("identity", email.trim())
+            put("identity", email.trim().lowercase())
             put("password", password)
         }
         val req = Request.Builder()
@@ -213,7 +213,7 @@ class PocketBaseApiClient(
     // ---------------- Password Recovery & Account Changes ----------------
 
     suspend fun requestRecoveryCode(email: String) = withContext(Dispatchers.IO) {
-        val payload = JSONObject().put("email", email.trim())
+        val payload = JSONObject().put("email", email.trim().lowercase())
         val req = Request.Builder()
             .url("$baseUrl/api/app/account/recovery/request")
             .post(payload.toString().toRequestBody(JSON_MEDIA))
@@ -228,7 +228,7 @@ class PocketBaseApiClient(
         newPasswordConfirm: String
     ) = withContext(Dispatchers.IO) {
         val payload = JSONObject().apply {
-            put("email", email.trim())
+            put("email", email.trim().lowercase())
             put("code", code.trim())
             put("password", newPassword)
             put("passwordConfirm", newPasswordConfirm)
@@ -241,7 +241,7 @@ class PocketBaseApiClient(
     }
 
     suspend fun requestPasswordResetLink(email: String) = withContext(Dispatchers.IO) {
-        val payload = JSONObject().put("email", email.trim())
+        val payload = JSONObject().put("email", email.trim().lowercase())
         val req = Request.Builder()
             .url("$baseUrl/api/collections/users/request-password-reset")
             .post(payload.toString().toRequestBody(JSON_MEDIA))

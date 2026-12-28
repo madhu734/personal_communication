@@ -564,7 +564,8 @@ class AppViewModel internal constructor(
     // ---------------- Authentication & Account Actions ----------------
 
     fun signIn(email: String, password: String) {
-        if (email.isBlank() || password.isBlank()) {
+        if (_uiState.value.isLoading) return
+        if (email.isBlank() || password.isEmpty()) {
             _uiState.update { it.copy(errorMessage = "Please enter your email and password.") }
             return
         }
@@ -592,7 +593,10 @@ class AppViewModel internal constructor(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.userFacingMessage("Sign-in failed. Please check your credentials.")
+                        errorMessage = if (e is ApiException && e.statusCode in listOf(400, 401) &&
+                            e.message.contains("failed to authenticate", ignoreCase = true)
+                        ) "Check the email and password for this account. Use Forgot password? if you need to reset it."
+                        else e.userFacingMessage("Could not sign in. Please try again.")
                     )
                 }
             }
@@ -644,13 +648,14 @@ class AppViewModel internal constructor(
         }
         viewModelScope.launch {
             try {
+                _uiState.update { it.copy(isLoading = true, errorMessage = null, bannerMessage = null) }
                 apiClient.requestRecoveryCode(email)
                 _uiState.update {
-                    it.copy(bannerMessage = "6-digit recovery code sent to $email")
+                    it.copy(isLoading = false, bannerMessage = "If this email is registered, check your inbox for a code. It expires in 10 minutes.")
                 }
             } catch (e: Exception) {
                 _uiState.update {
-                    it.copy(errorMessage = e.userFacingMessage("Could not request recovery code."))
+                    it.copy(isLoading = false, errorMessage = e.userFacingMessage("Could not request recovery code."))
                 }
             }
         }
@@ -694,12 +699,13 @@ class AppViewModel internal constructor(
         }
         viewModelScope.launch {
             try {
+                _uiState.update { it.copy(isLoading = true, errorMessage = null, bannerMessage = null) }
                 apiClient.requestPasswordResetLink(email)
                 _uiState.update {
-                    it.copy(bannerMessage = "Password reset link sent to your email.")
+                    it.copy(isLoading = false, bannerMessage = "If this email is registered, check your inbox for a reset link.")
                 }
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = e.userFacingMessage("Failed to request reset link.")) }
+                _uiState.update { it.copy(isLoading = false, errorMessage = e.userFacingMessage("Failed to request reset link.")) }
             }
         }
     }

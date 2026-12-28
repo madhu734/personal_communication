@@ -83,6 +83,8 @@ class CallCoordinator(
     private var callPollingJob: Job? = null
     private var durationTimerJob: Job? = null
     private var activeRingtone: Ringtone? = null
+    private val ringtoneMutex = Mutex()
+    private var reconnectTimer: Job? = null
     private var roomConnectJob: Job? = null
 
     private val _uiState = MutableStateFlow(ActiveCallUiState())
@@ -195,92 +197,32 @@ class CallCoordinator(
         }
     }
 
-    /**
-     * Handles incoming call signal from FCM (`incoming_call`) or SSE (`calls` topic).
-     * Posts a generic privacy-safe CallStyle notification promptly, then revalidates via
-     * authenticated `GET /api/collections/calls/records/{id}`.
-     */
-    fun onIncomingCallSignal(
-        callId: String,
-        expiresAtRaw: String,
-        preloadedRecord: CallRecord? = null,
-        fallbackPeer: PeerSummary? = null
-    ) {
-        val signalReceivedMs = System.currentTimeMillis()
+    // The push contains only an ID. Do not guess "audio" while the video
+    // record is in flight, or re-ring a call that has already been answered.
+    fun onIncomingCallSignal(callId: String, expiresAtRaw: String) {
+        if (callId.isBlank() || sessionStore.getAuthToken().isBlank()) return
+        val expiresAt = WatermarkCursorUtils.parseInstantMillis(expiresAtRaw)
         scope.launch {
-            val endpoints = querySystemAudioEndpoints()
-            val acceptedForRinging = callMutex.withLock {
-                if (callId.isBlank() || seenTerminalCallIds.contains(callId)) return@withLock false
-                val expiresMs = WatermarkCursorUtils.parseInstantMillis(expiresAtRaw)
-                    .takeIf { it > 0L } ?: (signalReceivedMs + 45_000L)
-                if (expiresMs <= signalReceivedMs) {
-                    return@withLock false
-                }
-                val current = _uiState.value
-                if (current.callId == callId && current.phase != CallPhase.IDLE) {
-                    return@withLock false
-                }
-                if (current.phase != CallPhase.IDLE && current.phase != CallPhase.ENDED) {
-                    return@withLock false
-                }
-
-                val initialPeer = fallbackPeer ?: PeerSummary(id = "", name = "Incoming Call")
-                val initialKind = preloadedRecord?.kind ?: CallKind.AUDIO
-                _uiState.value = ActiveCallUiState(
-                    callId = callId,
-                    conversationId = preloadedRecord?.conversation.orEmpty(),
-                    peer = initialPeer,
-                    kind = initialKind,
-                    isOutgoing = false,
-                    phase = CallPhase.INCOMING_RINGING,
-                    isMicEnabled = true,
-                    isCameraEnabled = false,
-                    availableEndpoints = endpoints,
-                    statusBannerText = "Incoming ${initialKind.wireName} call..."
-                )
-                scheduleRingExpiryTimer(callId, expiresMs)
-                true
-            }
-
-            if (!acceptedForRinging) return@launch
-
-            startRingtoneAsync()
-            SystemNotificationAndFcmManager.showOngoingOrIncomingCallNotification(
-                context = appContext,
-                state = _uiState.value,
-                isIncoming = true
-            )
-            startAuthoritativeCallPoller(callId)
-
-            if (preloadedRecord == null && sessionStore.getAuthToken().isNotBlank()) {
+            repeat(3) { attempt ->
+                if (seenTerminalCallIds.contains(callId) || _uiState.value.callId == callId ||
+                    (expiresAt > 0L && System.currentTimeMillis() >= expiresAt)) return@launch
                 try {
-                    val authoritative = apiClient.fetchCallRecord(callId)
-                    if (peerLookupProvider == null && fallbackPeer == null) {
-                        try {
-                            val inbox = apiClient.fetchInbox()
-                            val matchedPeer = inbox.chats.firstOrNull {
-                                it.id == authoritative.conversation ||
-                                    it.peer.id == authoritative.caller
-                            }?.peer
-                            if (matchedPeer != null) {
-                                callMutex.withLock {
-                                    if (_uiState.value.callId == callId) {
-                                        _uiState.update { it.copy(peer = matchedPeer) }
-                                    }
-                                }
-                            }
-                        } catch (_: Exception) {
+                    val record = apiClient.fetchCallRecord(callId)
+                    onCallRecordUpdated(record)
+                    if (peerLookupProvider == null && record.status == CallRecordStatus.RINGING) {
+                        val peer = runCatching { apiClient.fetchInbox() }.getOrNull()?.chats
+                            ?.firstOrNull { it.id == record.conversation }?.peer
+                        if (peer != null && _uiState.value.callId == callId) {
+                            _uiState.update { it.copy(peer = peer) }
                         }
                     }
-                    onCallRecordUpdated(authoritative)
-                } catch (e: ApiException) {
-                    if (e.statusCode == 404 || e.statusCode == 401 || e.statusCode == 403) {
-                        terminateCallInternal(callId, "Call ended")
-                    }
-                } catch (_: Exception) {
+                    return@launch
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (e is ApiException && e.statusCode in listOf(401, 403, 404)) return@launch
+                    delay(600L * (attempt + 1))
                 }
-            } else if (preloadedRecord != null) {
-                onCallRecordUpdated(preloadedRecord)
             }
         }
     }
@@ -309,12 +251,13 @@ class CallCoordinator(
                 }
 
                 val current = _uiState.value
+                if (ownUserId.isBlank() || record.id in seenTerminalCallIds) return@withLock
                 val peerId = if (record.caller == ownUserId) record.receiver else record.caller
                 val resolvedPeer = peerLookupProvider?.invoke(record.conversation, peerId)
-                    ?: current.peer.takeIf { it.name.isNotBlank() && it.name != "Incoming Call" }
+                    ?: current.peer.takeIf { current.callId == record.id && it.name.isNotBlank() && it.name != "Incoming Call" }
                     ?: PeerSummary(id = peerId, name = "Contact")
 
-                if (current.phase == CallPhase.IDLE &&
+                if ((current.phase == CallPhase.IDLE || current.phase == CallPhase.ENDED) &&
                     record.status == CallRecordStatus.RINGING &&
                     record.receiver == ownUserId
                 ) {
@@ -361,12 +304,11 @@ class CallCoordinator(
                     )
                 }
 
-                if (current.phase == CallPhase.INCOMING_RINGING) {
-                    SystemNotificationAndFcmManager.showOngoingOrIncomingCallNotification(
-                        context = appContext,
-                        state = _uiState.value,
-                        isIncoming = true
-                    )
+                if (current.phase == CallPhase.INCOMING_RINGING &&
+                    (record.status == CallRecordStatus.ACCEPTED || record.status == CallRecordStatus.CONNECTED)
+                ) {
+                    cleanupCallResourcesLocked(record.id, "Answered on another device")
+                    return@withLock
                 }
 
                 if ((record.status == CallRecordStatus.ACCEPTED || record.status == CallRecordStatus.CONNECTED) &&
@@ -422,10 +364,12 @@ class CallCoordinator(
 
     // ---------------- Call Control Actions (Answer / Decline / End) ----------------
 
-    fun answerIncomingCall(withVideo: Boolean = false) {
+    fun answerIncomingCall(callId: String) {
         val snapshot = _uiState.value
-        val callId = snapshot.callId
-        if (callId.isBlank()) return
+        if (callId.isBlank() || snapshot.callId != callId || snapshot.isOutgoing) return
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+            (snapshot.kind == CallKind.VIDEO && ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+        ) return
 
         scope.launch {
             val proceed = callMutex.withLock {
@@ -434,11 +378,13 @@ class CallCoordinator(
                 ) {
                     false
                 } else {
+                    ringTimeoutJob?.cancel()
+                    SystemNotificationAndFcmManager.dismissIncoming(appContext)
                     stopRingtoneAsync()
                     _uiState.update {
                         it.copy(
                             phase = CallPhase.ANSWERING,
-                            isCameraEnabled = withVideo && it.kind == CallKind.VIDEO,
+                            isCameraEnabled = it.kind == CallKind.VIDEO,
                             statusBannerText = "Connecting..."
                         )
                     }
@@ -481,43 +427,32 @@ class CallCoordinator(
     /**
      * Recovers and answers an incoming call from notification action if the process was restarted.
      */
-    fun restoreAndAnswerCallFromNotification(callId: String) {
+    fun restoreAndAnswerCallFromNotification(callId: String, expectedKind: CallKind) {
         if (callId.isBlank() || sessionStore.getAuthToken().isBlank()) return
+        val current = _uiState.value
+        if (current.callId == callId && current.kind == expectedKind) {
+            answerIncomingCall(callId)
+            return
+        }
+        if (current.phase != CallPhase.IDLE || callId in seenTerminalCallIds) return
         scope.launch {
             try {
                 val record = apiClient.fetchCallRecord(callId)
-                if (record.status.isTerminal) {
-                    SystemNotificationAndFcmManager.cancelCallNotification(appContext)
-                    CallForegroundService.stop(appContext)
+                if (record.receiver != sessionStore.getUserRecord()?.id || record.kind != expectedKind ||
+                    record.status != CallRecordStatus.RINGING || record.id != callId
+                ) {
+                    if (_uiState.value.phase == CallPhase.IDLE) SystemNotificationAndFcmManager.dismissIncoming(appContext)
                     return@launch
                 }
-                val peer = try {
-                    apiClient.fetchInbox().chats.firstOrNull {
-                        it.id == record.conversation || it.peer.id == record.caller
-                    }?.peer
-                } catch (_: Exception) {
-                    null
-                } ?: PeerSummary(id = record.caller, name = "Contact")
-                val endpoints = querySystemAudioEndpoints()
-                callMutex.withLock {
-                    _uiState.value = ActiveCallUiState(
-                        callId = record.id,
-                        conversationId = record.conversation,
-                        peer = peer,
-                        kind = record.kind,
-                        isOutgoing = false,
-                        phase = CallPhase.INCOMING_RINGING,
-                        isMicEnabled = true,
-                        isCameraEnabled = false,
-                        availableEndpoints = endpoints,
-                        statusBannerText = "Connecting...",
-                        roomName = record.room
-                    )
+                onCallRecordUpdated(record)
+                withTimeoutOrNull(1500L) {
+                    uiState.first { it.callId == callId && it.phase == CallPhase.INCOMING_RINGING }
+                    answerIncomingCall(callId)
                 }
-                answerIncomingCall(withVideo = false)
-            } catch (_: Exception) {
-                SystemNotificationAndFcmManager.cancelCallNotification(appContext)
-                CallForegroundService.stop(appContext)
+            } catch (_: java.io.IOException) {
+                if (_uiState.value.phase == CallPhase.IDLE) onIncomingCallSignal(callId, "")
+            } catch (_: ApiException) {
+                if (_uiState.value.phase == CallPhase.IDLE) SystemNotificationAndFcmManager.dismissIncoming(appContext)
             }
         }
     }
@@ -622,7 +557,7 @@ class CallCoordinator(
             disconnectActiveRoomSuspend()
 
             if (_uiState.value.callId != callId || _uiState.value.phase == CallPhase.ENDED) return
-            stopRingtoneBlocking()
+            withContext(Dispatchers.IO) { ringtoneMutex.withLock { stopRingtoneBlocking() } }
             val room = LiveKit.create(appContext)
             val audioHandler = room.audioHandler as? AudioSwitchHandler
             audioHandler?.apply {
@@ -672,10 +607,19 @@ class CallCoordinator(
                         is RoomEvent.TrackMuted, is RoomEvent.TrackUnmuted -> updateRemoteVideoTrack(room)
 
                         is RoomEvent.Reconnecting -> {
-                            if (_uiState.value.callId == callId && _uiState.value.phase == CallPhase.ACTIVE) {
+                            if (_uiState.value.callId == callId && activeLiveKitRoom === room && _uiState.value.phase == CallPhase.ACTIVE) {
+                                reconnectTimer?.cancel()
+                                reconnectTimer = scope.launch {
+                                    delay(35_000L)
+                                    if (activeLiveKitRoom === room && _uiState.value.phase == CallPhase.RECONNECTING) {
+                                        terminateCallInternal(callId, "Could not reconnect")
+                                        runCatching { apiClient.endCall(callId) }
+                                    }
+                                }
                                 _uiState.update {
                                     it.copy(
                                         phase = CallPhase.RECONNECTING,
+                                        isFocusMode = false,
                                         wsConnected = false,
                                         statusBannerText = "Reconnecting..."
                                     )
@@ -684,7 +628,10 @@ class CallCoordinator(
                         }
 
                         is RoomEvent.Reconnected -> {
-                            if (_uiState.value.callId == callId) {
+                            if (_uiState.value.callId == callId && activeLiveKitRoom === room &&
+                                _uiState.value.phase == CallPhase.RECONNECTING) {
+                                reconnectTimer?.cancel()
+                                updateRemoteVideoTrack(room)
                                 _uiState.update {
                                     it.copy(
                                         phase = CallPhase.ACTIVE,
@@ -1085,29 +1032,39 @@ class CallCoordinator(
             ) {
                 delay(1_000L)
                 seconds += 1L
-                _uiState.update { it.copy(connectedElapsedSeconds = seconds) }
+                if (_uiState.value.callId == callId) _uiState.update { it.copy(connectedElapsedSeconds = seconds) }
             }
         }
     }
 
     private fun startRingtoneAsync() {
+        val id = _uiState.value.callId
         ioScope.launch {
-            stopRingtoneBlocking()
-            try {
-                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                val ringtone = RingtoneManager.getRingtone(appContext, uri)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    ringtone?.isLooping = true
+            ringtoneMutex.withLock {
+                if (_uiState.value.callId != id || _uiState.value.phase != CallPhase.INCOMING_RINGING) return@withLock
+                stopRingtoneBlocking()
+                try {
+                    val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                    val ringtone = RingtoneManager.getRingtone(appContext, uri)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        ringtone?.isLooping = true
+                    }
+                    ringtone?.play()
+                    activeRingtone = ringtone
+                } catch (_: Exception) {
                 }
-                ringtone?.play()
-                activeRingtone = ringtone
-            } catch (_: Exception) {
             }
         }
     }
 
     private fun stopRingtoneAsync() {
-        ioScope.launch { stopRingtoneBlocking() }
+        val id = _uiState.value.callId
+        ioScope.launch {
+            ringtoneMutex.withLock {
+                if (_uiState.value.callId == id || _uiState.value.phase != CallPhase.INCOMING_RINGING)
+                    stopRingtoneBlocking()
+            }
+        }
     }
 
     private fun stopRingtoneBlocking() {
@@ -1133,9 +1090,9 @@ class CallCoordinator(
         roomLifecycleMutex.withLock {
             if (room != null) {
                 try {
-                    room.disconnect()
+                    withContext(Dispatchers.IO) { room.disconnect() }
                 } finally {
-                    room.release()
+                    withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { room.release() }
                 }
             }
         }
@@ -1147,7 +1104,7 @@ class CallCoordinator(
 
     private suspend fun terminateCallInternal(callId: String, reason: String) {
         callMutex.withLock {
-            if (_uiState.value.callId == callId || callId.startsWith("starting_")) {
+            if (_uiState.value.callId == callId && _uiState.value.phase != CallPhase.ENDED) {
                 cleanupCallResourcesLocked(callId, reason)
             }
         }
@@ -1166,10 +1123,9 @@ class CallCoordinator(
         roomConnectJob?.cancel()
         roomConnectJob = null
         val endedRoom = detachActiveRoom()
-        scope.launch {
-            stopRingtoneBlocking()
-            releaseRoom(endedRoom)
-        }
+        reconnectTimer?.cancel()
+        stopRingtoneAsync()
+        scope.launch { releaseRoom(endedRoom) }
         CallForegroundService.stop(appContext)
         SystemNotificationAndFcmManager.cancelCallNotification(appContext)
 
