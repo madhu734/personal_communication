@@ -2732,6 +2732,12 @@ class AppViewModel internal constructor(
         }
     }
 
+    fun dismissSuccess(shown: String) {
+        _uiState.update {
+            if (it.bannerMessage == shown && it.errorMessage == null) it.copy(bannerMessage = null) else it
+        }
+    }
+
     fun clearBannerAndError() {
         _uiState.update { it.copy(bannerMessage = null, errorMessage = null, retryableAction = null) }
     }

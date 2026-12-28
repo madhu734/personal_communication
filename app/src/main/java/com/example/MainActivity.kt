@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -290,8 +291,20 @@ fun EasyCommunicationRootContent(
             onPauseOrDispose { SystemNotificationAndFcmManager.setVisibleChat(context, null) }
         }
 
+        // When an inline notice precedes the app bar, it owns the status bar inset.
+        // Scaffold already provides its own insets for the list and tablet layouts.
+        val notice = uiState.errorMessage ?: uiState.bannerMessage
+        val content = if (notice == null) Modifier.fillMaxSize() else Modifier.fillMaxSize().statusBarsPadding()
+        LaunchedEffect(uiState.currentUser?.id, uiState.bannerMessage, uiState.errorMessage) {
+            val shown = uiState.bannerMessage ?: return@LaunchedEffect
+            if (uiState.currentUser != null && uiState.errorMessage == null) {
+                kotlinx.coroutines.delay(4200L)
+                viewModel.dismissSuccess(shown)
+            }
+        }
+
         if (uiState.currentUser == null) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = content) {
                 FeedbackBannerOverlay(uiState = uiState, onDismiss = { viewModel.clearBannerAndError() })
                 AuthScreen(uiState = uiState, viewModel = viewModel)
             }
@@ -324,7 +337,7 @@ fun EasyCommunicationRootContent(
             // On phone when a chat is open, render ChatDetailScreen directly without outer Scaffold
             // so keyboard IME insets and navigation bar insets have zero duplicate gap.
             if (!isExpandedScreen && uiState.selectedConversationId != null) {
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = content) {
                     FeedbackBannerOverlay(
                         uiState = uiState,
                         onDismiss = { viewModel.clearBannerAndError() },
